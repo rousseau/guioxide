@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{Color32, RichText, Ui};
-use guioxide_bids::{CheminsSession, Session};
+use guioxide_bids::{CheminsSession, Entree, Essai, Session, Statut, dossier_essais};
 use guioxide_view::theme;
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,17 @@ impl Calcul {
             Calcul::Surfaces => "surfx run",
             Calcul::Maillage => "gyroxide mesh",
             Calcul::Simulation => "gyroxide run",
+        }
+    }
+
+    /// Dossier de `derivatives/` où le calcul écrit.
+    fn pipeline(self) -> &'static str {
+        match self {
+            Calcul::Masques => "medx-fetalbet",
+            Calcul::Controle | Calcul::Reconstruction => "medx-svr",
+            Calcul::Segmentation => "medx-bounti",
+            Calcul::Surfaces => "surfx-surfaces",
+            Calcul::Maillage | Calcul::Simulation => "gyroxide",
         }
     }
 
@@ -211,6 +222,17 @@ pub struct ChaineLancee {
     pub chaine: Chaine,
     pub seance: Seance,
     calculs: Vec<Calcul>,
+    /// Essai : la chaîne écrit dans son dossier ; clos (statut) quand elle finit.
+    essai: Option<Essai>,
+}
+
+/// Fenêtre « Lancer comme essai » ouverte : calcul, réglages propres à l'essai, étiquette.
+struct DemandeEssai {
+    calcul: Calcul,
+    reglages: Reglages,
+    etiquette: String,
+    /// Étiquette proposée pour les réglages courants : suivie tant que l'utilisateur ne l'a pas changée.
+    proposee: String,
 }
 
 /// Piles T2w d'une séance : nombre total, chemins de celles gardées pour la reconstruction, leurs coupes.
@@ -246,6 +268,9 @@ pub struct Calculs {
     pub journal: bool,
     /// Étape dont le tiroir montre le journal ; `None` : l'étape en cours (ou la dernière).
     journal_etape: Option<usize>,
+    demande_essai: Option<DemandeEssai>,
+    /// Essai qui vient de finir et son statut (pris par l'application : liste relue, essai réussi affiché).
+    pub essai_clos: Option<(PathBuf, Statut)>,
 }
 
 fn cle_seance(seance: &Seance) -> String {
@@ -270,9 +295,29 @@ impl Calculs {
     /// À chaque image : mémorise la durée des étapes terminées, redessine tant qu'un calcul tourne.
     pub fn actualiser(&mut self, ctx: &egui::Context) {
         self.memoriser_durees();
+        self.clore_essai();
         if self.en_cours() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+    }
+
+    /// Essai dont la chaîne vient de finir : statut écrit ; échec ou annulation : ses sorties sont retirées.
+    fn clore_essai(&mut self) {
+        let Some(l) = self.chaine.as_mut().filter(|l| l.chaine.finie()) else {
+            return;
+        };
+        let Some(essai) = l.essai.as_mut().filter(|e| e.statut == Statut::EnCours) else {
+            return;
+        };
+        let statut = match l.chaine.etats().first() {
+            Some(EtatEtape::Terminee(_)) => Statut::Reussi,
+            Some(EtatEtape::Annulee) => Statut::Annule,
+            _ => Statut::Echec,
+        };
+        if let Err(e) = essai.clore(statut) {
+            self.erreur = Some(format!("essai : {e}"));
+        }
+        self.essai_clos = Some((essai.dossier.clone(), statut));
     }
 
     fn memoriser_durees(&mut self) {
@@ -400,6 +445,7 @@ impl Calculs {
         let piles = self.piles(cx);
         let occupe = self.en_cours();
         let mut lancer: Option<Vec<Calcul>> = None;
+        let mut ouvrir_essai = false;
         egui::Popup::menu(&reponse)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .width(320.0)
@@ -463,6 +509,16 @@ impl Calculs {
                         lancer = Some(jusqu_ici);
                     }
                 }
+                if !cx.chemins.est_libre()
+                    && ui
+                        .add_enabled(!occupe && manque.is_none(), egui::Button::new("Lancer comme essai…"))
+                        .on_hover_text(
+                            "dans un dossier à part, avec d'autres réglages ou les entrées affichées ; l'étude n'est pas modifiée",
+                        )
+                        .clicked()
+                {
+                    ouvrir_essai = true;
+                }
                 if occupe {
                     ui.label(
                         RichText::new("un calcul est en cours")
@@ -483,6 +539,168 @@ impl Calculs {
             egui::Popup::close_all(ui.ctx());
             self.lancer_pour(ui.ctx(), cx, &calculs);
         }
+        if ouvrir_essai {
+            egui::Popup::close_all(ui.ctx());
+            let reglages = self.reglages.clone();
+            let proposee = etiquette_par_defaut(c, &reglages);
+            self.demande_essai = Some(DemandeEssai {
+                calcul: c,
+                etiquette: proposee.clone(),
+                proposee,
+                reglages,
+            });
+        }
+    }
+
+    /// Fenêtre « Lancer comme essai » : réglages de l'essai, entrées (celles affichées), étiquette.
+    pub fn fenetre_essai(&mut self, ctx: &egui::Context, cx: &Contexte) {
+        let Some((c, hemi)) = self.demande_essai.as_ref().map(|d| (d.calcul, d.reglages.hemisphere)) else {
+            return;
+        };
+        let mut ouverte = true;
+        let mut lancer = false;
+        let mut annuler = false;
+        let piles = self.piles(cx);
+        let entrees = entrees_essai(c, cx.chemins, cx.session, &piles.utilisees, hemi);
+        let occupe = self.en_cours();
+        egui::Window::new(format!("Lancer comme essai · {}", c.libelle()))
+            .open(&mut ouverte)
+            .collapsible(false)
+            .resizable(true)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(format!("{} --output-dir <essai>", c.commande()))
+                        .monospace()
+                        .small()
+                        .color(theme::TEXTE_SECONDAIRE),
+                );
+                ui.label(
+                    RichText::new(
+                        "L'essai s'écrit dans derivatives/guioxide/…/essais/ : les dérivées de l'étude ne sont pas modifiées.",
+                    )
+                    .small()
+                    .color(theme::TEXTE_SECONDAIRE),
+                );
+                theme::titre_section(ui, "Entrées");
+                if entrees.is_empty() {
+                    ui.label(RichText::new("les piles de la séance").color(theme::TEXTE_SECONDAIRE));
+                } else {
+                    egui::Grid::new("entrees_essai").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                        for e in &entrees {
+                            let nom = e.source.file_name().unwrap_or_default().to_string_lossy();
+                            ui.label(RichText::new(nom).monospace())
+                                .on_hover_text(e.source.display().to_string());
+                            let origine = cx.chemins.origine(&e.source, "étude");
+                            let texte = if e.copier { format!("{origine} · copié") } else { origine.to_owned() };
+                            ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
+                            ui.end_row();
+                        }
+                    });
+                }
+                ui.label(
+                    RichText::new(
+                        "Ce sont les fichiers affichés : choisir un autre essai ou un fichier ajouté pour en changer.",
+                    )
+                    .small()
+                    .color(theme::TEXTE_SECONDAIRE),
+                );
+                // Les réglages de l'essai, avec l'interface de ceux de l'étude.
+                if let Some(d) = self.demande_essai.as_mut() {
+                    std::mem::swap(&mut self.reglages, &mut d.reglages);
+                }
+                ui.push_id("reglages_essai", |ui| self.reglages_ui(ui, cx));
+                let d = self.demande_essai.as_mut().expect("demande ouverte");
+                std::mem::swap(&mut self.reglages, &mut d.reglages);
+                let proposee = etiquette_par_defaut(c, &d.reglages);
+                if d.etiquette == d.proposee {
+                    d.etiquette.clone_from(&proposee);
+                }
+                d.proposee = proposee;
+                theme::titre_section(ui, "Étiquette");
+                ui.add(egui::TextEdit::singleline(&mut d.etiquette).desired_width(f32::INFINITY));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let bouton = egui::Button::new(RichText::new("Lancer l'essai").strong()).fill(theme::ACCENT_DOUX);
+                    if ui.add_enabled(!occupe, bouton).clicked() {
+                        lancer = true;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        annuler = true;
+                    }
+                    if occupe {
+                        ui.label(RichText::new("un calcul est en cours").color(theme::TEXTE_SECONDAIRE));
+                    }
+                });
+            });
+        if lancer && let Some(d) = self.demande_essai.take() {
+            let r = self.lancer_essai(ctx, cx, d.calcul, &d.etiquette, d.reglages, &chaine::trouver);
+            self.erreur = r.err();
+        } else if annuler || !ouverte {
+            self.demande_essai = None;
+        }
+    }
+
+    /// Lance `c` comme essai : dossier daté, entrées affichées liées (ou copiées), outil avec `--output-dir <essai>`,
+    /// commande, version et journal dans l'essai. `trouver` trouve le programme de chaque outil.
+    fn lancer_essai(
+        &mut self,
+        ctx: &egui::Context,
+        cx: &Contexte,
+        c: Calcul,
+        etiquette: &str,
+        reglages: Reglages,
+        trouver: &dyn Fn(Outil) -> Option<PathBuf>,
+    ) -> Result<(), String> {
+        if self.en_cours() {
+            return Err("un calcul est en cours".into());
+        }
+        if let Some(p) = c
+            .prealable()
+            .filter(|p| !deja_fait(*p, cx.chemins, cx.session, reglages.hemisphere))
+        {
+            return Err(format!("il manque d'abord « {} »", p.libelle().to_lowercase()));
+        }
+        let piles = self.piles(cx);
+        let entrees = entrees_essai(c, cx.chemins, cx.session, &piles.utilisees, reglages.hemisphere);
+        let essais = dossier_essais(&cx.chemins.racine_guioxide(), cx.chemins.dossier_session());
+        let mut essai = Essai::preparer(&essais, c.court(), etiquette, &entrees).map_err(|e| e.to_string())?;
+        let mut seance = cx.seance.clone();
+        seance.sortie = Some(essai.dossier.clone());
+        seance.libelle = format!("{} · essai « {} »", seance.libelle, essai.etiquette);
+        let reglages_etude = std::mem::replace(&mut self.reglages, reglages);
+        let etapes = self.etapes(&seance, &[c], &piles.utilisees, piles.total, piles.coupes, trouver);
+        self.reglages = reglages_etude;
+        let mut etapes = match etapes {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = essai.clore(Statut::Echec);
+                return Err(e);
+            }
+        };
+        etapes[0].journal = Some(essai.journal());
+        let version = version_de(&etapes[0].programme);
+        essai
+            .ecrire_commande(&etapes[0].ligne_de_commande(), &version)
+            .map_err(|e| e.to_string())?;
+        let chaine = match Chaine::lancer(ctx, etapes, essai.dossier.clone()) {
+            Ok(ch) => ch,
+            Err(e) => {
+                let _ = essai.clore(Statut::Echec);
+                return Err(e);
+            }
+        };
+        self.chaine = Some(ChaineLancee {
+            chaine,
+            seance,
+            calculs: vec![c],
+            essai: Some(essai),
+        });
+        self.enregistrees.clear();
+        self.journal_etape = None;
+        Ok(())
     }
 
     /// Boutons de droite de la barre d'étapes : réglages, lancer la suite ou arrêter.
@@ -616,7 +834,7 @@ impl Calculs {
         let Some(l) = &self.chaine else { return };
         ui.separator();
         let etats = l.chaine.etats();
-        if let Some(i) = l.chaine.courante() {
+        if let Some(i) = l.chaine.courante().filter(|_| !l.chaine.finie()) {
             let (fraction, texte, indefini) = avancement(&l.chaine, i, false);
             ui.label(RichText::new(format!("▶ {}", l.chaine.etapes[i].nom)).color(theme::ACCENT));
             ui.add(
@@ -705,17 +923,16 @@ impl Calculs {
             });
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn lancer(
-        &mut self,
-        ctx: &egui::Context,
+    /// Étapes de `calculs` pour la séance, avec les réglages courants.
+    fn etapes(
+        &self,
         seance: &Seance,
-        chemins: &CheminsSession,
         calculs: &[Calcul],
         piles: &[PathBuf],
         total_piles: usize,
         coupes: usize,
-    ) -> Result<(), String> {
+        trouver: &dyn Fn(Outil) -> Option<PathBuf>,
+    ) -> Result<Vec<Etape>, String> {
         let piles_toutes = piles.len() == total_piles;
         let r = &self.reglages;
         if calculs
@@ -727,7 +944,7 @@ impl Calculs {
         }
         let mut etapes = Vec::new();
         for &c in calculs {
-            let programme = chaine::trouver(c.outil()).ok_or(format!(
+            let programme = trouver(c.outil()).ok_or(format!(
                 "{} introuvable (PATH, ~/.cargo/bin, ~/Exp/oxide/…/target/release)",
                 c.outil().binaire()
             ))?;
@@ -800,12 +1017,28 @@ impl Calculs {
             }
             etapes.push(etape);
         }
+        Ok(etapes)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lancer(
+        &mut self,
+        ctx: &egui::Context,
+        seance: &Seance,
+        chemins: &CheminsSession,
+        calculs: &[Calcul],
+        piles: &[PathBuf],
+        total_piles: usize,
+        coupes: usize,
+    ) -> Result<(), String> {
+        let etapes = self.etapes(seance, calculs, piles, total_piles, coupes, &chaine::trouver)?;
         let journaux = chemins.racine_guioxide().join("journaux");
         let chaine = Chaine::lancer(ctx, etapes, journaux)?;
         self.chaine = Some(ChaineLancee {
             chaine,
             seance: seance.clone(),
             calculs: calculs.to_vec(),
+            essai: None,
         });
         self.enregistrees.clear();
         self.journal_etape = None;
@@ -908,12 +1141,101 @@ fn deja_fait(c: Calcul, chemins: &CheminsSession, session: &Session, hemi: Hemis
         Calcul::Reconstruction => chemins.svr().exists(),
         Calcul::Segmentation => chemins.segmentation().exists(),
         Calcul::Surfaces => chemins.surface("pial", Some(h)).exists(),
-        Calcul::Maillage => chemins
-            .anat("gyroxide")
-            .join(format!("{}_hemi-{h}_desc-tetgen_tet.vtu", chemins.prefixe()))
-            .exists(),
+        Calcul::Maillage => chemins.maillage(h).exists(),
         Calcul::Simulation => chemins.simulations().join("run-guioxide").join("status.json").exists(),
     }
+}
+
+fn code_hemi(h: Hemisphere) -> &'static str {
+    match h {
+        Hemisphere::Gauche => "L",
+        Hemisphere::Droit => "R",
+    }
+}
+
+/// Étiquette proposée pour un essai : le calcul et ce qui le distingue.
+fn etiquette_par_defaut(c: Calcul, r: &Reglages) -> String {
+    match c {
+        Calcul::Reconstruction => {
+            let m = match r.mouvement {
+                Mouvement::S2s => "s2s",
+                Mouvement::S2v => "s2v",
+            };
+            format!("SVR {m} {} mm α {}", r.resolution, r.alpha).replace('.', ",")
+        }
+        Calcul::Maillage | Calcul::Surfaces => format!("{} {}", c.court(), code_hemi(r.hemisphere)),
+        Calcul::Simulation => format!("{} {} {} pas", c.court(), code_hemi(r.hemisphere), r.pas),
+        _ => c.court().to_owned(),
+    }
+}
+
+/// Entrées d'un essai de `c` : les fichiers affichés (étude, essai choisi ou fichiers ajoutés) des calculs dont il
+/// dépend, placés sous leur nom du contrat dans les dérivées de l'essai. Une entrée du dossier où l'outil écrit est
+/// copiée (un lien serait écrit au travers, dans l'étude).
+pub fn entrees_essai(
+    c: Calcul,
+    chemins: &CheminsSession,
+    session: &Session,
+    piles: &[PathBuf],
+    hemi: Hemisphere,
+) -> Vec<Entree> {
+    let contrat = chemins.contrat();
+    let propre = contrat.derivees().join(c.pipeline());
+    let mut v = Vec::new();
+    let mut ajouter = |source: PathBuf, place: PathBuf| {
+        if !source.exists() {
+            return;
+        }
+        let Ok(relatif) = place.strip_prefix(contrat.derivees()) else {
+            return;
+        };
+        v.push(Entree {
+            source,
+            relatif: relatif.to_path_buf(),
+            copier: place.starts_with(&propre),
+        });
+    };
+    let h = code_hemi(hemi);
+    let volume = |ajouter: &mut dyn FnMut(PathBuf, PathBuf)| {
+        ajouter(chemins.svr(), contrat.svr());
+        ajouter(chemins.parametres_svr(), contrat.parametres_svr());
+    };
+    match c {
+        Calcul::Masques => {}
+        Calcul::Controle | Calcul::Reconstruction => {
+            for p in session.piles.iter().filter(|p| piles.contains(&p.chemin)) {
+                ajouter(chemins.masque(p), contrat.masque(p));
+            }
+        }
+        Calcul::Segmentation => volume(&mut ajouter),
+        Calcul::Surfaces => {
+            volume(&mut ajouter);
+            ajouter(chemins.segmentation(), contrat.segmentation());
+            ajouter(chemins.etiquettes(), contrat.etiquettes());
+        }
+        Calcul::Maillage | Calcul::Simulation => {
+            for nom in ["white", "pial"] {
+                ajouter(chemins.surface(nom, Some(h)), contrat.surface(nom, Some(h)));
+            }
+            if c == Calcul::Simulation {
+                ajouter(chemins.maillage(h), contrat.maillage(h));
+            }
+        }
+    }
+    v
+}
+
+/// Première ligne de `<programme> --version`, ou « inconnue ».
+fn version_de(programme: &Path) -> String {
+    std::process::Command::new(programme)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next().map(str::to_owned))
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| "inconnue".to_owned())
 }
 
 /// Séance de la session choisie, telle que les outils la désignent.
@@ -1003,6 +1325,234 @@ mod tests {
                 assert!(p < c);
             }
         }
+    }
+
+    /// Une séance d'un sujet, sans piles, et un volume reconstruit dans l'étude.
+    #[cfg(unix)]
+    fn seance_d_essai(t: &Path) -> (Seance, guioxide_bids::Sujet, CheminsSession) {
+        let sujet = guioxide_bids::Sujet {
+            id: "sub-01".into(),
+            sessions: vec![Session {
+                id: Some("ses-01".into()),
+                age: None,
+                piles: vec![],
+            }],
+        };
+        let racine = t.join("bids");
+        let chemins = CheminsSession::new(&racine.join("derivatives"), &sujet, &sujet.sessions[0]);
+        std::fs::create_dir_all(chemins.svr().parent().unwrap()).unwrap();
+        std::fs::write(chemins.svr(), "volume de l'étude").unwrap();
+        let seance = Seance {
+            racine,
+            participant: "01".into(),
+            session: Some("01".into()),
+            sortie: None,
+            libelle: "sub-01 / ses-01".into(),
+        };
+        (seance, sujet, chemins)
+    }
+
+    /// Faux medx : `--version`, puis écrit une segmentation partielle sous `--output-dir` et finit par `fin`.
+    #[cfg(unix)]
+    fn faux_medx(t: &Path, fin: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = --version ]; then echo 'medx 9.9-faux'; exit 0; fi\n\
+             out=''; while [ $# -gt 0 ]; do [ \"$1\" = --output-dir ] && out=\"$2\"; shift; done\n\
+             d=\"$out/derivatives/medx-bounti/sub-01/ses-01/anat\"; mkdir -p \"$d\"\n\
+             echo seg > \"$d/sub-01_ses-01_desc-bounti_dseg.nii.gz\"\n\
+             echo 'segmentation écrite'\n\
+             {fin}\n"
+        );
+        let c = t.join("medx");
+        std::fs::write(&c, script).unwrap();
+        std::fs::set_permissions(&c, std::fs::Permissions::from_mode(0o755)).unwrap();
+        c
+    }
+
+    /// Lance un essai de segmentation avec le faux outil, attend la fin, clôt l'essai ; rend l'essai relu.
+    #[cfg(unix)]
+    fn essai_de_segmentation(t: &Path, fin: &str, annuler: bool) -> (Calculs, Essai, CheminsSession) {
+        let (seance, sujet, chemins) = seance_d_essai(t);
+        let outil = faux_medx(t, fin);
+        let cx = Contexte {
+            seance: &seance,
+            session: &sujet.sessions[0],
+            chemins: &chemins,
+        };
+        let ctx = egui::Context::default();
+        let mut calculs = Calculs::default();
+        let trouver = move |_: Outil| Some(outil.clone());
+        calculs
+            .lancer_essai(
+                &ctx,
+                &cx,
+                Calcul::Segmentation,
+                "essai bounti",
+                Reglages::default(),
+                &trouver,
+            )
+            .unwrap();
+        // L'étude n'est pas la sortie de l'essai.
+        assert_ne!(calculs.chaine.as_ref().unwrap().seance.sortie, None);
+        if annuler {
+            std::thread::sleep(Duration::from_millis(600));
+            calculs.chaine.as_ref().unwrap().chaine.annuler();
+        }
+        while !calculs.chaine.as_ref().unwrap().chaine.finie() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        calculs.actualiser(&ctx);
+        let (dossier, _) = calculs.essai_clos.clone().expect("essai clos");
+        let essai = Essai::lire(&dossier).unwrap();
+        (calculs, essai, chemins)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn essai_reussi_a_part_de_l_etude() {
+        let t = tempfile::tempdir().unwrap();
+        let (calculs, essai, chemins) = essai_de_segmentation(t.path(), "exit 0", false);
+        assert_eq!(essai.statut, Statut::Reussi);
+        assert_eq!(calculs.essai_clos.as_ref().unwrap().1, Statut::Reussi);
+        assert_eq!(essai.etiquette, "essai bounti");
+        assert_eq!(essai.version, "medx 9.9-faux");
+        assert!(essai.commande.contains("bounti") && essai.commande.contains("--output-dir"));
+        assert!(
+            std::fs::read_to_string(essai.journal())
+                .unwrap()
+                .contains("segmentation écrite")
+        );
+        // Dans l'essai : la segmentation, et le volume de l'étude lié comme entrée.
+        let ce = chemins.clone().avec_essai(Some(essai.derivees()));
+        assert!(ce.segmentation().starts_with(&essai.dossier));
+        assert_eq!(std::fs::read_to_string(ce.svr()).unwrap(), "volume de l'étude");
+        // L'étude : inchangée, sans segmentation.
+        assert!(!chemins.segmentation().exists());
+        assert_eq!(std::fs::read_to_string(chemins.svr()).unwrap(), "volume de l'étude");
+        // L'essai est rangé avec la séance.
+        let essais =
+            guioxide_bids::lister_essais(&dossier_essais(&chemins.racine_guioxide(), chemins.dossier_session()));
+        assert_eq!(essais.len(), 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn essai_en_echec_journal_garde_rien_d_ajoute() {
+        let t = tempfile::tempdir().unwrap();
+        let (_, essai, chemins) = essai_de_segmentation(t.path(), "echo boum >&2; exit 3", false);
+        assert_eq!(essai.statut, Statut::Echec);
+        assert!(!essai.derivees().exists(), "sorties partielles retirées");
+        assert!(std::fs::read_to_string(essai.journal()).unwrap().contains("boum"));
+        assert!(!chemins.segmentation().exists());
+        assert!(chemins.svr().exists(), "le volume lié de l'étude n'est pas touché");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn essai_annule_journal_garde_rien_d_ajoute() {
+        let t = tempfile::tempdir().unwrap();
+        let (_, essai, chemins) = essai_de_segmentation(t.path(), "sleep 30", true);
+        assert_eq!(essai.statut, Statut::Annule);
+        assert!(!essai.derivees().exists());
+        assert!(essai.journal().exists());
+        assert!(chemins.svr().exists());
+    }
+
+    #[test]
+    fn entrees_des_essais() {
+        let t = tempfile::tempdir().unwrap();
+        let sujet = guioxide_bids::Sujet {
+            id: "sub-01".into(),
+            sessions: vec![Session {
+                id: None,
+                age: None,
+                piles: vec![],
+            }],
+        };
+        let chemins = CheminsSession::new(&t.path().join("derivatives"), &sujet, &sujet.sessions[0]);
+        for f in [
+            chemins.surface("white", Some("L")),
+            chemins.surface("pial", Some("L")),
+            chemins.maillage("L"),
+        ] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, "x").unwrap();
+        }
+        let e = entrees_essai(
+            Calcul::Simulation,
+            &chemins,
+            &sujet.sessions[0],
+            &[],
+            Hemisphere::Gauche,
+        );
+        assert_eq!(e.len(), 3);
+        // Le maillage est dans le dossier où gyroxide écrit : copié ; les surfaces : liées.
+        let maillage = e
+            .iter()
+            .find(|x| x.relatif.to_string_lossy().ends_with("tet.vtu"))
+            .unwrap();
+        assert!(maillage.copier);
+        assert_eq!(e.iter().filter(|x| !x.copier).count(), 2);
+        assert!(e.iter().all(|x| x.relatif.is_relative()));
+        assert_eq!(
+            etiquette_par_defaut(Calcul::Reconstruction, &Reglages::default()),
+            "SVR s2s 0,8 mm α 0,05"
+        );
+    }
+
+    /// Deux essais réels de reconstruction, s2s puis s2v, sur `GUIOXIDE_ETUDE` (masques déjà calculés dans l'étude) :
+    /// les deux volumes lisibles, les dérivées de l'étude inchangées.
+    #[test]
+    #[ignore = "medx et piles réelles (fantôme de P0), plusieurs minutes"]
+    fn essais_reels_s2s_puis_s2v() {
+        let racine = PathBuf::from(std::env::var("GUIOXIDE_ETUDE").expect("GUIOXIDE_ETUDE"));
+        let jeu = guioxide_bids::indexer(&racine).unwrap();
+        let seance = seance(&jeu, 0, 0, None);
+        let (sujet, session) = (&jeu.sujets[0], &jeu.sujets[0].sessions[0]);
+        let chemins = CheminsSession::new(&jeu.derivees_etude(), sujet, session);
+        let avant = std::fs::metadata(chemins.svr()).ok().and_then(|m| m.modified().ok());
+        let ctx = egui::Context::default();
+        let mut calculs = Calculs::default();
+        for mouvement in [Mouvement::S2s, Mouvement::S2v] {
+            let cx = Contexte {
+                seance: &seance,
+                session,
+                chemins: &chemins,
+            };
+            let reglages = Reglages {
+                mouvement,
+                ..Reglages::default()
+            };
+            let etiquette = etiquette_par_defaut(Calcul::Reconstruction, &reglages);
+            calculs
+                .lancer_essai(
+                    &ctx,
+                    &cx,
+                    Calcul::Reconstruction,
+                    &etiquette,
+                    reglages,
+                    &chaine::trouver,
+                )
+                .unwrap();
+            while !calculs.chaine.as_ref().unwrap().chaine.finie() {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            calculs.actualiser(&ctx);
+            let (dossier, statut) = calculs.essai_clos.take().unwrap();
+            let essai = Essai::lire(&dossier).unwrap();
+            eprintln!(
+                "{etiquette} : {statut}\n{}",
+                chaine::fin_du_journal(&essai.journal(), 6)
+            );
+            assert_eq!(statut, Statut::Reussi);
+            let ce = chemins.clone().avec_essai(Some(essai.derivees()));
+            assert!(ce.svr().starts_with(&essai.dossier));
+            guioxide_data::lire_geometrie(&ce.svr()).expect("volume de l'essai lisible");
+        }
+        let apres = std::fs::metadata(chemins.svr()).ok().and_then(|m| m.modified().ok());
+        assert_eq!(avant, apres, "volume de l'étude inchangé");
     }
 
     /// Étapes réelles par le même chemin que le bouton : `GUIOXIDE_ETUDE` (jeu BIDS d'une séance, modifié) ;

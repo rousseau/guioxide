@@ -26,6 +26,7 @@ mod calculs;
 mod capture;
 mod chaine;
 mod dialogue;
+mod essais;
 mod etapes;
 mod examen;
 mod import;
@@ -43,6 +44,7 @@ const USAGE: &str = "usage : guioxide [chemin] [--profil <id|fichier.toml>] [--o
                      [--capture <fichier.png>]
         guioxide <pile.nii.gz>…   (nouvelle séance à partir de ces piles)
         guioxide <fichier ou dossier>…   (jeu libre)   ;   --ajouter <chemin> : ajout à la séance ouverte
+        --essai <dossier> : afficher cet essai de la séance (derivatives/guioxide/…/essais/…)
         profils intégrés : foetal (défaut des jeux BIDS), ulf (dossier de sortie de medx ulf)";
 
 fn options() -> Result<app::Options, String> {
@@ -68,6 +70,7 @@ fn options() -> Result<app::Options, String> {
             Some("--session") => options.session = Some(valeur("--session")?.to_string_lossy().into_owned()),
             Some("--calculs") => options.calculs = true,
             Some("--capture") => options.capture = Some(PathBuf::from(valeur("--capture")?)),
+            Some("--essai") => options.essai = Some(PathBuf::from(valeur("--essai")?)),
             Some("--ajouter") => options.ajouts.push(PathBuf::from(valeur("--ajouter")?)),
             Some("-h" | "--help") => return Err(USAGE.to_owned()),
             Some(o) if o.starts_with("--") => return Err(format!("option inconnue : {o}\n{USAGE}")),

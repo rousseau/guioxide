@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use egui::{Align, FontFamily, FontId, Key, KeyboardShortcut, Layout, Modifiers, RichText, Ui};
-use guioxide_bids::{Ajouts, Etape, EtatEtape, Role, maintenant_iso};
+use guioxide_bids::{Ajouts, Essai, Etape, EtatEtape, Role, Statut, dossier_essais, maintenant_iso};
 use guioxide_geom::PointMonde;
 use guioxide_profil::{Profil, SortieUlf, Vue};
 use guioxide_view::{pastille_etat, polices, theme};
@@ -11,6 +11,7 @@ use guioxide_view::{pastille_etat, polices, theme};
 use crate::calculs::{self as calc, Calculs, Contexte};
 use crate::capture::Capture;
 use crate::dialogue::Dialogue;
+use crate::essais::{self, FenetreEssais};
 use crate::etapes::Visualisation;
 use crate::import::{self, Demande, Import};
 use crate::ouverture::{self, Action, Chargement, EcranOuverture, JeuOuvert, Recent, Sortie};
@@ -73,6 +74,9 @@ pub struct Application {
     dialogue_ajout: Option<Dialogue<Vec<PathBuf>>>,
     /// Fenêtre « Fichiers ajoutés » ouverte.
     fenetre_ajouts: bool,
+    /// Essai affiché (son dossier) ; `None` ou un essai d'une autre séance : l'étude.
+    essai_affiche: Option<PathBuf>,
+    fenetre_essais: FenetreEssais,
     /// Dernier jeu libre, gardé dans les préférences pour le rouvrir.
     dernier_libre: Option<Ajouts>,
     /// Message de la barre de pied (capture enregistrée…).
@@ -103,6 +107,8 @@ pub struct Options {
     pub capture: Option<PathBuf>,
     /// Ouvrir le journal des calculs.
     pub calculs: bool,
+    /// `--essai` : essai affiché (dossier d'un essai de la séance ouverte).
+    pub essai: Option<PathBuf>,
 }
 
 impl Application {
@@ -115,6 +121,7 @@ impl Application {
             capture,
             calculs,
             profil,
+            essai,
         } = options;
         let recents = cc
             .storage
@@ -142,6 +149,8 @@ impl Application {
             ajouts_differes: ajouts,
             dialogue_ajout: None,
             fenetre_ajouts: false,
+            essai_affiche: essai.map(|e| e.canonicalize().unwrap_or(e)),
+            fenetre_essais: FenetreEssais::default(),
             dernier_libre: None,
             message: None,
             dialogue: None,
@@ -535,6 +544,21 @@ impl Application {
                 {
                     self.import.ouvrir();
                 }
+                // Affichés seulement s'il y a des essais : l'en-tête d'une séance sans essai ne change pas.
+                if let Some(ligne) = self.ligne_choisie().filter(|l| !l.essais.is_empty()) {
+                    let n = ligne.essais.len();
+                    let action = essais::selecteur(ui, &ligne.essais, self.essai_affiche.as_deref());
+                    if ui
+                        .button(format!("Essais ({n})"))
+                        .on_hover_text("étiquettes, journaux, promotion en résultat de l'étude, suppression")
+                        .clicked()
+                    {
+                        self.fenetre_essais.ouverte = !self.fenetre_essais.ouverte;
+                    }
+                    if let Some(a) = action {
+                        self.action_essai(ui.ctx(), a);
+                    }
+                }
                 // Affiché seulement s'il y a des fichiers ajoutés : l'en-tête d'une séance sans ajout ne change pas.
                 let n_ajouts = self.ligne_choisie().map_or(0, |l| l.ajouts.fichiers.len());
                 if n_ajouts > 0
@@ -583,7 +607,7 @@ impl Application {
             };
             let seance = calc::seance(&ouvert.jeu, ligne.sujet, ligne.session, sortie);
             let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
-            let chemins = ouvert.chemins(ligne, &self.sortie);
+            let chemins = ouvert.chemins_affiches(ligne, &self.sortie, self.essai_affiche.as_deref());
             (seance, session, chemins)
         });
         let contexte = prepare.as_ref().map(|(seance, session, chemins)| Contexte {
@@ -598,6 +622,7 @@ impl Application {
         ui.allocate_ui_with_layout(taille, Layout::right_to_left(Align::Center), |ui| {
             if let Some(cx) = &contexte {
                 self.calculs.commandes(ui, cx);
+                self.calculs.fenetre_essai(ui.ctx(), cx);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 egui::ScrollArea::horizontal()
@@ -636,7 +661,17 @@ impl Application {
                     let n = o.lignes.first().map_or(0, |l| l.ajouts.fichiers.len());
                     format!("jeu libre : {n} fichier(s) ajouté(s), rien n'est écrit")
                 }
-                (Some(o), None) => self.sortie.derivees(&o.jeu).display().to_string(),
+                (Some(o), None) => {
+                    let mut texte = self.sortie.derivees(&o.jeu).display().to_string();
+                    let essai = self
+                        .selection
+                        .and_then(|i| o.lignes.get(i))
+                        .and_then(|l| l.essai(self.essai_affiche.as_deref()));
+                    if let Some(e) = essai {
+                        texte = format!("{texte} · essai « {} » devant l'étude", e.etiquette);
+                    }
+                    texte
+                }
                 (None, None) => "aucune dérivée affichée".to_owned(),
             };
             ui.label(RichText::new(derivees).monospace().color(theme::TEXTE_SECONDAIRE));
@@ -721,7 +756,7 @@ impl Application {
         if let Some((ouvert, ligne, i)) = session {
             let derivees = self.sortie.derivees(&ouvert.jeu);
             let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
-            let chemins = ouvert.chemins(ligne, &self.sortie);
+            let chemins = ouvert.chemins_affiches(ligne, &self.sortie, self.essai_affiche.as_deref());
             self.visualisation.suivre(chemins.derivees(), i);
             match etape {
                 Etape::Examen => self.visualisation.examen(ui, session, &chemins, &mut self.curseur),
@@ -836,6 +871,17 @@ impl eframe::App for Application {
             self.ouvrir(&ctx, racine, Sortie::Etude);
         }
         self.calculs.actualiser(&ctx);
+        if let Some((dossier, statut)) = self.calculs.essai_clos.take() {
+            self.relire_essais();
+            if statut == Statut::Reussi {
+                self.essai_affiche = Some(dossier);
+                self.visualisation.rafraichir();
+                self.message = Some("essai terminé : affiché devant l'étude".to_owned());
+            } else {
+                self.message = Some(format!("essai {statut} : son journal est dans la fenêtre Essais"));
+            }
+        }
+        self.fenetre_des_essais(&ctx);
         // Une étape de calcul terminée : états du tableau et vues relus.
         if self.chargement.is_none() && self.calculs.a_relire() {
             if let Some(ouvert) = self.ouvert.as_ref().filter(|o| !o.libre) {
@@ -858,6 +904,96 @@ impl eframe::App for Application {
 }
 
 impl Application {
+    /// Relit la liste des essais de la séance choisie.
+    fn relire_essais(&mut self) {
+        let sortie = self.sortie.clone();
+        if let Some((ouvert, i)) = self.ouvert.as_mut().zip(self.selection)
+            && i < ouvert.lignes.len()
+        {
+            ouvert.relire_ligne(i, &sortie);
+        }
+    }
+
+    /// Essai d'un dossier de la séance choisie, et le dossier des essais de cette séance.
+    fn essai_choisi(&self, dossier: &std::path::Path) -> Option<(Essai, PathBuf, PathBuf)> {
+        let ouvert = self.ouvert.as_ref()?;
+        let ligne = ouvert.lignes.get(self.selection?)?;
+        let essai = ligne.essais.iter().find(|e| e.dossier == dossier)?.clone();
+        let chemins = ouvert.chemins(ligne, &self.sortie);
+        let essais = dossier_essais(&chemins.racine_guioxide(), chemins.dossier_session());
+        Some((essai, essais, chemins.derivees().to_path_buf()))
+    }
+
+    fn action_essai(&mut self, ctx: &egui::Context, action: essais::Action) {
+        match action {
+            essais::Action::Afficher(dossier) => {
+                self.essai_affiche = dossier;
+                self.visualisation.rafraichir();
+            }
+            essais::Action::Etiquette(dossier, texte) => {
+                if let Some((mut e, _, _)) = self.essai_choisi(&dossier)
+                    && let Err(err) = e.changer_etiquette(&texte)
+                {
+                    self.message = Some(format!("⚠ étiquette : {err}"));
+                }
+                self.relire_essais();
+            }
+            essais::Action::Promouvoir(dossier) => {
+                let Some((e, essais, derivees)) = self.essai_choisi(&dossier) else {
+                    return;
+                };
+                match e.promouvoir(&derivees, &essais) {
+                    Ok(ancien) => {
+                        self.message = Some(match ancien {
+                            Some(a) => format!(
+                                "essai copié dans l'étude ; l'ancien résultat est l'essai « {} »",
+                                a.etiquette
+                            ),
+                            None => "essai copié dans l'étude".to_owned(),
+                        });
+                        self.essai_affiche = None;
+                        if let Some(ouvert) = self.ouvert.as_ref().filter(|o| !o.libre)
+                            && self.chargement.is_none()
+                        {
+                            self.chargement = Some(Chargement::recalculer(ctx, ouvert, self.sortie.clone()));
+                        }
+                        self.visualisation.rafraichir();
+                    }
+                    Err(err) => self.message = Some(format!("⚠ promotion : {err}")),
+                }
+                self.relire_essais();
+            }
+            essais::Action::Supprimer(dossier) => {
+                let Some((e, _, _)) = self.essai_choisi(&dossier) else {
+                    return;
+                };
+                if self.essai_affiche.as_deref() == Some(dossier.as_path()) {
+                    self.essai_affiche = None;
+                    self.visualisation.rafraichir();
+                }
+                if let Err(err) = e.supprimer() {
+                    self.message = Some(format!("⚠ suppression : {err}"));
+                }
+                self.relire_essais();
+            }
+        }
+    }
+
+    /// Fenêtre « Essais » de la séance choisie.
+    fn fenetre_des_essais(&mut self, ctx: &egui::Context) {
+        let Some(essais) = self.ligne_choisie().map(|l| l.essais.clone()) else {
+            self.fenetre_essais.ouverte = false;
+            return;
+        };
+        let occupe = self.calculs.en_cours();
+        let actions = self
+            .fenetre_essais
+            .afficher(ctx, &essais, self.essai_affiche.as_deref(), occupe);
+        for a in actions {
+            self.action_essai(ctx, a);
+        }
+    }
+
     /// Fenêtre « Fichiers ajoutés » de la séance choisie (ou du jeu libre).
     fn fenetre_des_ajouts(&mut self, ctx: &egui::Context) {
         if !self.fenetre_ajouts {

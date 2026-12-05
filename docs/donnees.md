@@ -176,6 +176,7 @@ guioxide n'écrit que ses propres annotations, jamais dans les dérivées des ou
   dataset_description.json            GeneratedBy : guioxide et sa version
   sub-X/ses-Y/sub-X_ses-Y_desc-qc.json
   sub-X/ses-Y/sub-X_ses-Y_desc-ajouts.json
+  sub-X/ses-Y/essais/<AAAA-MM-JJ_HHMMSS>-<calcul>/   un essai de calcul (voir plus bas)
 ```
 
 `desc-qc.json` : une entrée par étape (`examen`, `reconstruction`, `surfaces`, `simulation`), chacune
@@ -213,6 +214,35 @@ absente n'est pas encore évaluée. (Décidé le 20 oct. 2026.)
 
 Un *jeu libre* (fichiers ouverts sans jeu BIDS) garde la même liste dans les préférences de guioxide,
 pas sur le disque : rien n'y est écrit, et la validation y est indisponible.
+
+### Essais d'un calcul
+
+Un essai exécute un calcul de la chaîne avec d'autres réglages ou d'autres entrées, sans jamais écrire
+dans les dérivées de l'étude. Il est rangé avec la séance :
+
+```
+derivatives/guioxide/sub-X/ses-Y/essais/2026-12-05_140211-svr/
+  derivatives/<pipeline>/sub-X/ses-Y/anat/…   sorties de l'outil, lancé avec --output-dir <dossier de l'essai>
+                                              entrées : liens vers les fichiers affichés, sous leur nom du contrat
+  commande.txt    ligne de commande exacte
+  version.txt     première ligne de « <outil> --version »
+  journal.txt     sortie de l'outil
+  etiquette.txt   nom lisible, modifiable
+  statut.txt      en_cours | reussi | echec | annule
+```
+
+- Le nom du dossier donne la date (UTC) et le calcul ; `-ancien` marque le résultat de l'étude remplacé
+  par une promotion.
+- Entrées : medx, avec `--output-dir`, lit ses entrées (masques, volume) seulement dans ce dossier ;
+  guioxide y lie donc les fichiers affichés au moment du lancement (de l'étude, d'un autre essai ou
+  ajoutés à la main), sous leur nom du contrat. Une entrée du dossier où l'outil écrit (le maillage
+  pour `gyroxide run`) est copiée, pour qu'aucune écriture ne traverse un lien jusqu'à l'étude.
+- Échec ou annulation : les sorties (peut-être partielles) sont retirées, le journal et la commande restent.
+- Affichage : un fichier de l'essai passe avant celui de l'étude (après les fichiers ajoutés) ; ce qui manque
+  à l'essai vient de l'étude. Les fichiers qui décrivent un volume ou une segmentation (paramètres,
+  mouvement, qualité par coupe, table des étiquettes) suivent son origine.
+- Promotion : les fichiers ordinaires de `derivatives/` de l'essai (pas ses liens) sont copiés dans les
+  dérivées de l'étude ; ceux qu'ils remplacent sont d'abord déplacés dans un nouvel essai `-ancien`.
 
 ## 5 · Description des outils — `--describe` (schéma `oxide-describe/1`)
 

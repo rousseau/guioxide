@@ -61,6 +61,25 @@ propres écrans (1 Acquisition, 2 Super-résolution).
   Les états du tableau sont recalculés quand on change de sortie.
 - Bouton « Ouvrir sub-X / ses-Y → » : onglet 1.
 
+**Essais**
+
+Pour comparer des réglages (s2s contre s2v, une autre résolution) ou des entrées (un masque fait à la main)
+sans toucher aux résultats de l'étude.
+
+- Menu d'un calcul de la barre d'étapes → « Lancer comme essai… » : réglages préremplis par ceux de
+  l'étude et modifiables, liste des entrées (les fichiers affichés, avec leur origine), étiquette proposée
+  d'après les réglages. Un seul calcul à la fois, comme pour l'étude.
+- Les entrées sont celles qu'on voit : pour partir d'un autre essai ou d'un fichier ajouté, l'afficher
+  d'abord.
+- À la fin, un essai réussi est affiché ; en échec, son journal est dans la fenêtre « Essais ».
+- En-tête (quand la séance a des essais) : sélecteur « Affiché : étude / essai … » et bouton « Essais (n) ».
+  Changer d'essai garde le curseur ; les couches de l'essai portent la mention « essai », le reste vient
+  de l'étude, et la barre de pied nomme l'essai affiché.
+- Fenêtre « Essais » : date, calcul, statut, étiquette modifiable, commande et version, journal dépliable,
+  « Promouvoir… » (copie dans l'étude après confirmation ; l'ancien résultat devient un essai) et
+  « Supprimer… » (après confirmation).
+- `guioxide <jeu> --essai <dossier>` ouvre la séance avec cet essai affiché.
+
 **Fichiers ajoutés et jeu libre**
 
 Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni les renommer.

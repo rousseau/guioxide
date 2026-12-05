@@ -5,7 +5,10 @@ use std::sync::mpsc;
 
 use egui::{Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
-use guioxide_bids::{Ajouts, Avis, CheminsSession, Etape, EtatEtape, JeuBids, Qc, Session, Sujet, etats_chemins};
+use guioxide_bids::{
+    Ajouts, Avis, CheminsSession, Essai, Etape, EtatEtape, JeuBids, Qc, Session, Statut, Sujet, dossier_essais,
+    etats_chemins, lister_essais,
+};
 use guioxide_profil::Profil;
 use guioxide_view::{pastille_etat, theme};
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,18 @@ pub struct Ligne {
     pub qc: Qc,
     /// Fichiers ajoutés à la main (`derivatives/guioxide/…/desc-ajouts.json`, ou en mémoire pour un jeu libre).
     pub ajouts: Ajouts,
+    /// Essais de calcul de la séance (`derivatives/guioxide/…/essais/`), du plus ancien au plus récent.
+    pub essais: Vec<Essai>,
+}
+
+impl Ligne {
+    /// Essai réussi dont le dossier est `dossier`, s'il est de cette séance.
+    pub fn essai(&self, dossier: Option<&Path>) -> Option<&Essai> {
+        let d = dossier?;
+        self.essais
+            .iter()
+            .find(|e| e.dossier == d && e.statut == Statut::Reussi)
+    }
 }
 
 impl JeuOuvert {
@@ -60,6 +75,7 @@ impl JeuOuvert {
                 let chemins = CheminsSession::new(&derivees, sujet, session);
                 let qc = Qc::lire(&chemins.qc()).unwrap_or_default();
                 let ajouts = Ajouts::lire(&chemins.fichier_ajouts()).unwrap_or_default();
+                let essais = lister_essais(&dossier_essais(&chemins.racine_guioxide(), chemins.dossier_session()));
                 let chemins = chemins.avec_ajouts(ajouts.clone());
                 lignes.push(Ligne {
                     sujet: i,
@@ -67,6 +83,7 @@ impl JeuOuvert {
                     etats: etats_chemins(&chemins, session),
                     qc,
                     ajouts,
+                    essais,
                 });
             }
         }
@@ -106,6 +123,7 @@ impl JeuOuvert {
                 etats: Default::default(),
                 qc: Qc::default(),
                 ajouts,
+                essais: Vec::new(),
             }],
             profil,
             libre: true,
@@ -125,7 +143,14 @@ impl JeuOuvert {
         }
     }
 
-    /// Recalcule les états d'une ligne (après un changement de ses ajouts) ; jeu libre : ses piles aussi.
+    /// Chemins affichés : ceux de la séance, avec l'essai choisi (s'il est de cette séance et réussi) devant l'étude.
+    pub fn chemins_affiches(&self, ligne: &Ligne, sortie: &Sortie, essai: Option<&Path>) -> CheminsSession {
+        self.chemins(ligne, sortie)
+            .avec_essai(ligne.essai(essai).map(Essai::derivees))
+    }
+
+    /// Recalcule les états d'une ligne (après un changement de ses ajouts ou de ses essais) ; jeu libre : ses piles
+    /// aussi.
     pub fn relire_ligne(&mut self, i: usize, sortie: &Sortie) {
         if self.libre {
             let contraste = self.profil.contrastes.first().map_or("T2w", String::as_str).to_owned();
@@ -134,7 +159,13 @@ impl JeuOuvert {
         let ligne = &self.lignes[i];
         let chemins = self.chemins(ligne, sortie);
         let etats = etats_chemins(&chemins, &self.jeu.sujets[ligne.sujet].sessions[ligne.session]);
+        let essais = if self.libre {
+            Vec::new()
+        } else {
+            lister_essais(&dossier_essais(&chemins.racine_guioxide(), chemins.dossier_session()))
+        };
         self.lignes[i].etats = etats;
+        self.lignes[i].essais = essais;
     }
 
     /// `sub-X / ses-Y` (ou `sub-X` sans session) ; « jeu libre » pour un jeu libre.
