@@ -1,0 +1,20 @@
+# Profil IRM ultra-bas champ (ébauche) : dossier de sortie de `medx ulf` (séance Spinloop, six acquisitions ISMRMRD,
+# trois plans × deux polarités). Pas de BIDS, pas d'âge : un seul « sujet », la séance.
+# Fichiers lus (medoxide_core::contrat, ULF_*) : sr_a1.nii.gz, sr_a0.5.nii.gz, sr.tsv, recalage.h5, etape1/<plan>.h5,
+# provenance.json.
+
+id = "ulf"
+nom = "IRM ultra-bas champ"
+description = "Séance Spinloop reconstruite par medx ulf : étape 1 par plan, recalage, super-résolution"
+donnees = "sortie-medx-ulf"
+contrastes = []
+
+[[etapes]]
+vue = "acquisition-ulf"
+nom = "Acquisition"
+outil = "medoxide"
+
+[[etapes]]
+vue = "super-resolution"
+nom = "Super-résolution"
+outil = "medoxide"

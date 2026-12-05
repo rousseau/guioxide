@@ -43,7 +43,7 @@ Statut de chaque ligne : **existant** (déjà écrit ainsi par l'outil), **à ad
 |---|---|---|
 | `dataset_description.json` | reconnaissance de la racine, nom du jeu, version BIDS | BIDS |
 | `participants.tsv` | liste des sujets | BIDS |
-| `sub-*/sub-*_sessions.tsv` (colonne `session_id`), ou `participants.tsv` pour un jeu sans sessions : colonne `ga_weeks` | affichage AG (SA) | **existant** (`fetal-crl2025`) ; même nom que dans `sequence.tsv` de gyroxide |
+| `sub-*/sub-*_sessions.tsv` (colonne `session_id`), ou `participants.tsv` pour un jeu sans sessions : colonne de l'âge **nommée par le profil** (`ga_weeks` pour le fœtal) | affichage de l'âge, unité du profil (SA pour le fœtal) ; voir [profils.md](profils.md) | **existant** (`fetal-crl2025`) ; `ga_weeks` : même nom que dans `sequence.tsv` de gyroxide |
 | `sub-*/ses-*/anat/*_T2w.nii.gz` | piles acquises (une par fichier, `acq-`/`run-` pour les distinguer) | BIDS |
 | `derivatives/*/dataset_description.json` | dérivées présentes, versions | **existant** (medoxide `8e7d679`, surfoxide `78f0f23`, gyroxide `7ec21a2`) |
 

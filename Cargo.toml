@@ -14,6 +14,7 @@ guioxide-geom = { path = "crates/guioxide-geom" }
 guioxide-data = { path = "crates/guioxide-data" }
 guioxide-bids = { path = "crates/guioxide-bids" }
 guioxide-view = { path = "crates/guioxide-view" }
+guioxide-profil = { path = "crates/guioxide-profil" }
 
 # Crates « cœur » sans Burn, épinglés par rev (docs/architecture.md).
 medoxide-core = { git = "https://github.com/rousseau/medoxide", rev = "6f06a05a5c7e3ff65115c0bebb39d1e1232263dd" }
@@ -34,6 +35,7 @@ tempfile = "3"
 pollster = "1"
 flate2 = "1"
 thiserror = "2"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [profile.dev.package."*"]
 # Les dépendances (wgpu, egui) optimisées même en dev : l'interface reste fluide en debug.

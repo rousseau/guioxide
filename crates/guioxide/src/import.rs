@@ -457,7 +457,7 @@ mod tests {
         let jeu = guioxide_bids::indexer(&racine).unwrap();
         assert_eq!(jeu.sujets.len(), 1);
         let session = &jeu.sujets[0].sessions[0];
-        assert_eq!(session.age_gestationnel, Some(31.5));
+        assert_eq!(session.age, Some(31.5));
         assert_eq!(session.piles.len(), 2);
     }
 

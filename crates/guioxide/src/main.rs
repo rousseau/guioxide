@@ -1,13 +1,17 @@
 //! guioxide : interface graphique de la suite oxide pour l'IRM fœtale.
 //!
 //! ```text
-//! guioxide [chemin du jeu BIDS] [--onglet 1-4] [--session <texte>] [--capture <fichier.png>]
+//! guioxide [chemin du jeu BIDS ou dossier de medx ulf] [--profil <id|fichier.toml>] [--onglet 1-9]
+//!          [--session <texte>] [--capture <fichier.png>]
 //! guioxide <pile.nii.gz>…
 //! ```
 //!
 //! - `--calculs` : ouvre le journal des calculs ;
 //! - des fichiers NIfTI à la place du jeu : fenêtre « Nouvelle séance » ouverte avec ces piles ;
-//! - `--onglet` : ouvre directement une étape (1 Examen … 4 Simulation) ;
+//! - `--profil` : profil de population des jeux BIDS (`foetal` par défaut, ou un fichier TOML) ; un dossier de sortie de
+//!   `medx ulf` prend toujours le profil `ulf` ;
+//! - `--onglet` : ouvre directement une étape du profil (fœtal : 1 Examen … 4 Simulation ; ULF : 1 Acquisition,
+//!   2 Super-résolution) ;
 //! - `--session` : choisit la session dont le libellé contient ce texte (`sub-01 / ses-02`), la première sinon ;
 //! - `--capture` : enregistre la fenêtre en PNG une fois les données affichées, puis quitte (erreur après 5 min si
 //!   la fenêtre ne se redessine pas : écran verrouillé, fenêtre masquée).
@@ -24,13 +28,16 @@ mod ouverture;
 mod reconstruction;
 mod simulation;
 mod surfaces;
+mod ulf;
 
 use std::path::PathBuf;
 
-use guioxide_bids::Etape;
+use guioxide_profil::Profil;
 
-const USAGE: &str = "usage : guioxide [chemin] [--onglet 1-4] [--session <texte>] [--capture <fichier.png>]
-        guioxide <pile.nii.gz>…   (nouvelle séance à partir de ces piles)";
+const USAGE: &str = "usage : guioxide [chemin] [--profil <id|fichier.toml>] [--onglet 1-9] [--session <texte>] \
+                     [--capture <fichier.png>]
+        guioxide <pile.nii.gz>…   (nouvelle séance à partir de ces piles)
+        profils intégrés : foetal (défaut des jeux BIDS), ulf (dossier de sortie de medx ulf)";
 
 fn options() -> Result<app::Options, String> {
     let mut options = app::Options::default();
@@ -43,8 +50,14 @@ fn options() -> Result<app::Options, String> {
                 let n: u8 = v
                     .to_str()
                     .and_then(|t| t.parse().ok())
-                    .ok_or(format!("--onglet : 1 à 4\n{USAGE}"))?;
-                options.onglet = Some(Etape::depuis_numero(n).ok_or(format!("--onglet : 1 à 4\n{USAGE}"))?);
+                    .filter(|n| (1..=guioxide_profil::ETAPES_MAX as u8).contains(n))
+                    .ok_or(format!("--onglet : numéro d'étape, 1 à 9\n{USAGE}"))?;
+                options.onglet = Some(n);
+            }
+            Some("--profil") => {
+                let v = valeur("--profil")?;
+                let profil = Profil::demander(&v.to_string_lossy()).map_err(|e| format!("--profil : {e}\n{USAGE}"))?;
+                options.profil = Some(profil);
             }
             Some("--session") => options.session = Some(valeur("--session")?.to_string_lossy().into_owned()),
             Some("--calculs") => options.calculs = true,

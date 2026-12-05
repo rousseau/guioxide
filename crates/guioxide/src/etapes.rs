@@ -20,6 +20,7 @@ use crate::examen::Examen;
 use crate::reconstruction::Reconstruction;
 use crate::simulation::Simulation;
 use crate::surfaces::Surfaces;
+use crate::ulf::EcranUlf;
 
 /// Taille du cache des volumes (octets de voxels).
 const CACHE: usize = 4 << 30;
@@ -330,6 +331,7 @@ pub struct Visualisation {
     reconstruction: Reconstruction,
     surfaces: Surfaces,
     simulation: Simulation,
+    ulf: EcranUlf,
 }
 
 impl Visualisation {
@@ -354,6 +356,7 @@ impl Visualisation {
             reconstruction: Reconstruction::default(),
             surfaces: Surfaces::default(),
             simulation: Simulation::default(),
+            ulf: EcranUlf::default(),
         }
     }
 
@@ -369,6 +372,7 @@ impl Visualisation {
             self.reconstruction = Reconstruction::default();
             self.surfaces = Surfaces::default();
             self.simulation = Simulation::default();
+            self.ulf = EcranUlf::default();
         }
     }
 
@@ -388,6 +392,18 @@ impl Visualisation {
 
     pub fn validation_modifiee(&mut self) -> Option<guioxide_bids::Qc> {
         self.base.validation_modifiee()
+    }
+
+    /// Écrans du profil ULF, sur un dossier de sortie de `medx ulf` (à suivre avec [`Visualisation::suivre`] sur ce
+    /// dossier).
+    pub fn ulf(
+        &mut self,
+        ui: &mut Ui,
+        sortie: &guioxide_profil::SortieUlf,
+        vue: guioxide_profil::Vue,
+        curseur: &mut PointMonde,
+    ) {
+        self.ulf.ui(ui, &mut self.base, sortie, vue, curseur);
     }
 
     pub fn examen(&mut self, ui: &mut Ui, session: &Session, chemins: &CheminsSession, curseur: &mut PointMonde) {

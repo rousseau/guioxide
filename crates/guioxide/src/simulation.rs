@@ -217,12 +217,12 @@ impl Simulation {
         }
         let observee = run.hemisphere().and_then(|h| {
             let sujet = &jeu.sujets[sujet];
-            let age = sujet.sessions[session].age_gestationnel;
+            let age = sujet.sessions[session].age;
             sujet
                 .sessions
                 .iter()
                 .enumerate()
-                .filter(|(i, s)| *i != session && s.age_gestationnel.zip(age).is_some_and(|(a, b)| a > b))
+                .filter(|(i, s)| *i != session && s.age.zip(age).is_some_and(|(a, b)| a > b))
                 .map(|(_, s)| CheminsSession::new(derivees, sujet, s).surface("pial", Some(h)))
                 .find(|c| c.exists())
         });
