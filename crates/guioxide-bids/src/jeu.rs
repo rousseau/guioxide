@@ -1,11 +1,12 @@
-//! Indexation d'un jeu BIDS : racine, sujets, sessions, piles, âge gestationnel, dérivées.
+//! Indexation d'un jeu BIDS : racine, sujets, sessions, piles, âge (colonne choisie par le profil), dérivées.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::{ErreurBids, Tableau};
 
-/// Colonne de l'âge gestationnel (semaines d'aménorrhée), dans `sub-*_sessions.tsv` ou `participants.tsv`.
+/// Colonne de l'âge par défaut, celle du profil fœtal : âge gestationnel en semaines d'aménorrhée, dans
+/// `sub-*_sessions.tsv` ou `participants.tsv`. Les autres profils nomment la leur (voir [`indexer_avec`]).
 pub const COLONNE_AGE: &str = "ga_weeks";
 
 /// Un jeu BIDS indexé.
@@ -36,8 +37,9 @@ pub struct Sujet {
 pub struct Session {
     /// Identifiant complet, `ses-…` ; `None` si le sujet n'a pas de niveau session.
     pub id: Option<String>,
-    /// Âge gestationnel à l'examen, en semaines.
-    pub age_gestationnel: Option<f64>,
+    /// Âge à l'examen, lu dans la colonne du profil (`ga_weeks` pour le fœtal : semaines d'aménorrhée) ; l'unité est
+    /// celle du profil.
+    pub age: Option<f64>,
     /// Images de `anat/`, triées par nom.
     pub piles: Vec<Pile>,
 }
@@ -136,8 +138,13 @@ fn lire_json(chemin: &Path) -> Result<serde_json::Value, ErreurBids> {
     })
 }
 
-/// Indexe le jeu BIDS qui contient `chemin` (voir [`trouver_racine`]).
+/// Indexe le jeu BIDS qui contient `chemin` (voir [`trouver_racine`]), avec l'âge du profil fœtal ([`COLONNE_AGE`]).
 pub fn indexer(chemin: &Path) -> Result<JeuBids, ErreurBids> {
+    indexer_avec(chemin, Some(COLONNE_AGE))
+}
+
+/// Indexe le jeu BIDS qui contient `chemin`, l'âge lu dans la colonne `colonne_age` (aucun âge si `None`).
+pub fn indexer_avec(chemin: &Path, colonne_age: Option<&str>) -> Result<JeuBids, ErreurBids> {
     let racine = trouver_racine(chemin)?;
     let description = lire_json(&racine.join("dataset_description.json"))?;
     let racine_etude = match racine.file_name() {
@@ -163,7 +170,12 @@ pub fn indexer(chemin: &Path) -> Result<JeuBids, ErreurBids> {
 
     let mut sujets = Vec::new();
     for dossier in sous_dossiers(&racine, "sub-")? {
-        sujets.push(indexer_sujet(&dossier, participants.as_ref(), &mut avertissements)?);
+        sujets.push(indexer_sujet(
+            &dossier,
+            participants.as_ref(),
+            colonne_age,
+            &mut avertissements,
+        )?);
     }
     if let Some(p) = &participants {
         let presents: BTreeSet<&str> = sujets.iter().map(|s| s.id.as_str()).collect();
@@ -196,6 +208,7 @@ pub fn indexer(chemin: &Path) -> Result<JeuBids, ErreurBids> {
 fn indexer_sujet(
     dossier: &Path,
     participants: Option<&Tableau>,
+    colonne_age: Option<&str>,
     avertissements: &mut Vec<String>,
 ) -> Result<Sujet, ErreurBids> {
     let id = dossier.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -206,7 +219,8 @@ fn indexer_sujet(
         None
     };
     let age_participant = participants
-        .and_then(|p| p.ligne_ou("participant_id", &id).and_then(|i| p.valeur(i, COLONNE_AGE)))
+        .zip(colonne_age)
+        .and_then(|(p, c)| p.ligne_ou("participant_id", &id).and_then(|i| p.valeur(i, c)))
         .and_then(|v| v.parse().ok());
 
     let mut sessions = Vec::new();
@@ -218,11 +232,12 @@ fn indexer_sujet(
             .into_owned();
         let age = ages_sessions
             .as_ref()
-            .and_then(|t| t.ligne_ou("session_id", &ses).and_then(|i| t.valeur(i, COLONNE_AGE)))
+            .zip(colonne_age)
+            .and_then(|(t, c)| t.ligne_ou("session_id", &ses).and_then(|i| t.valeur(i, c)))
             .and_then(|v| v.parse().ok());
         sessions.push(Session {
             id: Some(ses),
-            age_gestationnel: age,
+            age,
             piles: lister_piles(&dossier_ses.join("anat"))?,
         });
     }
@@ -233,7 +248,7 @@ fn indexer_sujet(
         }
         sessions.push(Session {
             id: None,
-            age_gestationnel: age_participant,
+            age: age_participant,
             piles,
         });
     }

@@ -96,8 +96,8 @@ fn indexation_du_bucket() {
     let s1 = &jeu.sujets[0];
     let ses: Vec<_> = s1.sessions.iter().map(|s| s.id.as_deref()).collect();
     assert_eq!(ses, [Some("ses-01"), Some("ses-02")]);
-    assert_eq!(s1.sessions[0].age_gestationnel, Some(30.5));
-    assert_eq!(s1.sessions[1].age_gestationnel, None);
+    assert_eq!(s1.sessions[0].age, Some(30.5));
+    assert_eq!(s1.sessions[1].age, None);
     let noms: Vec<_> = s1.sessions[0].piles.iter().map(|p| p.nom.as_str()).collect();
     assert_eq!(
         noms,
@@ -111,7 +111,7 @@ fn indexation_du_bucket() {
 
     let s2 = &jeu.sujets[1].sessions[0];
     assert_eq!(s2.id, None);
-    assert_eq!(s2.age_gestationnel, Some(27.0));
+    assert_eq!(s2.age, Some(27.0));
     assert_eq!(s2.prefixe(&jeu.sujets[1]), "sub-02");
     assert_eq!(s1.sessions[0].prefixe(s1), "sub-01_ses-01");
 

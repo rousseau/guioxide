@@ -1,0 +1,70 @@
+# Profils de population
+
+Un profil dit ce que la population change à l'interface, sans code propre à chaque population hors du profil :
+
+- **les données** : un jeu BIDS (`donnees = "bids"`) ou le dossier de sortie d'une exécution de `medx ulf`
+  (`donnees = "sortie-medx-ulf"`) ;
+- **l'âge** : colonne lue dans `sub-*_sessions.tsv` ou `participants.tsv`, unité, décimales, en-tête de colonne ;
+- **les contrastes** attendus (le premier est celui de la chaîne) ;
+- **la barre d'étapes** : ordre, nom, outil de chaque étape, et la *vue* (l'écran) qui la montre.
+
+Le crate `guioxide-profil` (sans egui) lit et valide les profils ; les profils intégrés sont dans
+`crates/guioxide-profil/profils/`.
+
+## Choix du profil
+
+- Un dossier de sortie de `medx ulf` (un `provenance.json` et un volume `sr_a*.nii.gz` ou le dossier `etape1/`) prend
+  toujours le profil `ulf`, qu'il soit déposé, choisi ou passé en ligne de commande.
+- Un jeu BIDS prend le profil `foetal`, ou celui de `--profil <id>` / `--profil <fichier.toml>`.
+- `--onglet N` désigne la N-ième étape du profil (1 à 9).
+
+## Profils intégrés
+
+| Profil | Données | Âge | Étapes |
+|---|---|---|---|
+| `foetal` | BIDS | `ga_weeks`, « 30,5 SA » | 1 Examen, 2 Reconstruction, 3 Surfaces, 4 Simulation |
+| `ulf` (ébauche) | sortie de `medx ulf` | aucun | 1 Acquisition, 2 Super-résolution |
+
+Le profil fœtal reproduit la chaîne d'avant les profils : les captures de référence des tests visuels n'ont pas
+changé (vérifié au pixel près, avant et après, sur un jeu synthétique sous lavapipe).
+
+Le profil ULF lit les fichiers de `medx ulf` (medoxide, `docs/ULF.md`, S1.1) :
+
+- *Acquisition* : acquisitions ISMRMRD et leur SHA-256, étape 1 de chaque plan (`etape1/<plan>.h5`), recalage
+  (`recalage.h5`), provenance (outil, version, commit, dispositif, durées, ligne de commande). Les fichiers HDF5 ne sont
+  pas encore affichés.
+- *Super-résolution* : `sr_a1.nii.gz` et `sr_a0.5.nii.gz` en vue triplanaire, écarts aux données par plan et par α,
+  σ, poids et gain par plan, grandeurs globales (`sr.tsv`).
+
+## Écrire un profil
+
+```toml
+id = "adulte"                     # minuscules, chiffres, tirets
+nom = "Adulte"
+description = "IRM adulte T1w"
+donnees = "bids"                  # ou "sortie-medx-ulf"
+contrastes = ["T1w"]
+
+[age]                             # facultatif
+colonne = "age"
+unite = "ans"
+libelle = "âge à l'examen"
+abrege = "Âge"                    # en-tête de colonne (défaut : « Âge »)
+decimales = 0                     # défaut : 1
+
+[[etapes]]
+vue = "examen"                    # examen, reconstruction, surfaces, simulation ; acquisition-ulf, super-resolution
+nom = "Examen"
+outil = "medoxide"
+```
+
+Règles vérifiées à la lecture : 1 à 9 étapes, une vue au plus une fois, chaque vue compatible avec les données du
+profil, au moins un contraste pour un profil BIDS, champs inconnus refusés.
+
+## Pas encore fait
+
+- Profils néonatal et adulte intégrés (jeux d'essai à choisir) ; le profil adulte ci-dessus s'écrit déjà sans code.
+- Les écrans BIDS restent ceux du fœtal (T2w, BOUNTI) : les rendre paramétrables par le profil (contraste de la chaîne,
+  table d'étiquettes) est l'étape suivante.
+- Ouvrir une séance Spinloop brute (ISMRMRD) et lancer `medx ulf` depuis guioxide ; validation par l'opérateur pour le
+  profil ULF.

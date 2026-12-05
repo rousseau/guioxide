@@ -1,0 +1,36 @@
+# Profil fœtal : la chaîne historique de guioxide (piles T2w, SVR, BOUNTI-19, surfaces, simulation du plissement).
+# Les noms, numéros et outils des étapes doivent rester ceux d'avant les profils : les captures de référence des tests
+# visuels (crates/guioxide/tests/references) en dépendent.
+
+id = "foetal"
+nom = "Fœtal"
+description = "IRM fœtale : piles T2w, reconstruction SVR, segmentation BOUNTI-19, surfaces, simulation du plissement"
+donnees = "bids"
+contrastes = ["T2w"]
+
+[age]
+colonne = "ga_weeks"
+unite = "SA"
+libelle = "âge gestationnel (semaines d'aménorrhée)"
+abrege = "AG"
+decimales = 1
+
+[[etapes]]
+vue = "examen"
+nom = "Examen"
+outil = "medoxide"
+
+[[etapes]]
+vue = "reconstruction"
+nom = "Reconstruction"
+outil = "medoxide"
+
+[[etapes]]
+vue = "surfaces"
+nom = "Surfaces"
+outil = "surfoxide"
+
+[[etapes]]
+vue = "simulation"
+nom = "Simulation"
+outil = "gyroxide"

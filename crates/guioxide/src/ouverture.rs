@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use egui::{Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use guioxide_bids::{Avis, CheminsSession, Etape, EtatEtape, JeuBids, Qc, etats_session};
+use guioxide_profil::Profil;
 use guioxide_view::{pastille_etat, theme};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,8 @@ impl Sortie {
 pub struct JeuOuvert {
     pub jeu: JeuBids,
     pub lignes: Vec<Ligne>,
+    /// Profil de population : âge, contrastes, barre d'étapes.
+    pub profil: Profil,
 }
 
 /// Une session du tableau.
@@ -45,7 +48,7 @@ pub struct Ligne {
 }
 
 impl JeuOuvert {
-    fn calculer(jeu: JeuBids, sortie: &Sortie) -> JeuOuvert {
+    fn calculer(jeu: JeuBids, sortie: &Sortie, profil: Profil) -> JeuOuvert {
         let derivees = sortie.derivees(&jeu);
         let mut lignes = Vec::new();
         for (i, sujet) in jeu.sujets.iter().enumerate() {
@@ -59,7 +62,7 @@ impl JeuOuvert {
                 });
             }
         }
-        JeuOuvert { jeu, lignes }
+        JeuOuvert { jeu, lignes, profil }
     }
 
     /// `sub-X / ses-Y` (ou `sub-X` sans session).
@@ -72,16 +75,21 @@ impl JeuOuvert {
     }
 
     pub fn age(&self, ligne: &Ligne) -> Option<f64> {
-        self.jeu.sujets[ligne.sujet].sessions[ligne.session].age_gestationnel
+        self.jeu.sujets[ligne.sujet].sessions[ligne.session].age
+    }
+
+    /// Âge de la session écrit selon le profil (« 30,5 SA »).
+    pub fn age_ecrit(&self, ligne: &Ligne) -> Option<String> {
+        self.age(ligne).map(|a| self.profil.format_age(a))
+    }
+
+    /// État de l'étape montrée par l'étape `etape` du profil (jeu BIDS : lu dans les dérivées).
+    pub fn etat<'a>(&self, ligne: &'a Ligne, etape: Etape) -> &'a EtatEtape {
+        &ligne.etats[usize::from(etape.numero() - 1)]
     }
 }
 
-/// Âge gestationnel en semaines d'aménorrhée, virgule décimale.
-pub fn format_age(age: f64) -> String {
-    format!("{age:.1} SA").replace('.', ",")
-}
-
-/// Un jeu ouvert récemment, avec la sortie utilisée.
+/// Un jeu ouvert récemment, avec la sortie utilisée (le profil se devine à la réouverture).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recent {
     pub chemin: PathBuf,
@@ -95,19 +103,20 @@ pub struct Chargement {
 }
 
 impl Chargement {
-    /// Indexe le jeu qui contient `chemin`.
-    pub fn ouvrir(ctx: &egui::Context, chemin: PathBuf, sortie: Sortie) -> Chargement {
+    /// Indexe le jeu qui contient `chemin`, l'âge lu dans la colonne du profil.
+    pub fn ouvrir(ctx: &egui::Context, chemin: PathBuf, sortie: Sortie, profil: Profil) -> Chargement {
         let description = format!("Indexation de {}", chemin.display());
         Chargement::lancer(ctx, description, move || {
-            let jeu = guioxide_bids::indexer(&chemin).map_err(|e| e.to_string())?;
-            Ok(JeuOuvert::calculer(jeu, &sortie))
+            let jeu = guioxide_bids::indexer_avec(&chemin, profil.colonne_age()).map_err(|e| e.to_string())?;
+            Ok(JeuOuvert::calculer(jeu, &sortie, profil))
         })
     }
 
     /// Recalcule les états d'un jeu déjà indexé pour une autre sortie.
-    pub fn recalculer(ctx: &egui::Context, jeu: JeuBids, sortie: Sortie) -> Chargement {
+    pub fn recalculer(ctx: &egui::Context, ouvert: &JeuOuvert, sortie: Sortie) -> Chargement {
+        let (jeu, profil) = (ouvert.jeu.clone(), ouvert.profil.clone());
         Chargement::lancer(ctx, "Lecture des dérivées".to_owned(), move || {
-            Ok(JeuOuvert::calculer(jeu, &sortie))
+            Ok(JeuOuvert::calculer(jeu, &sortie, profil))
         })
     }
 
@@ -439,29 +448,51 @@ impl EcranOuverture {
         ui.add_space(4.0);
         let visibles = self.lignes_visibles(ouvert);
         let hauteur = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+        // Une colonne par étape du profil (numéro, nom au survol).
+        let etapes_bids: Vec<Etape> = ouvert.profil.etapes.iter().filter_map(|e| e.vue.etape_bids()).collect();
+        let etapes: Vec<(usize, &str)> = ouvert
+            .profil
+            .etapes
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (i + 1, e.nom.as_str()))
+            .collect();
+        let abrege_age = ouvert
+            .profil
+            .age
+            .as_ref()
+            .map_or("Âge", |a| a.abrege.as_str())
+            .to_owned();
         TableBuilder::new(ui)
             .striped(true)
             .sense(Sense::click())
             .column(Column::initial(200.0).at_least(120.0))
             .column(Column::initial(80.0))
             .column(Column::initial(120.0))
-            .columns(Column::exact(32.0), 4)
+            .columns(Column::exact(32.0), etapes.len())
             .column(Column::initial(110.0))
             .column(Column::remainder())
             .header(hauteur, |mut entete| {
-                entete.col(|ui| self.entete_triable(ui, "Session", Tri::Session));
-                entete.col(|ui| self.entete_triable(ui, "AG", Tri::Age));
+                entete.col(|ui| {
+                    self.entete_triable(ui, "Session", Tri::Session);
+                });
+                entete.col(|ui| {
+                    let reponse = self.entete_triable(ui, &abrege_age, Tri::Age);
+                    if let Some(age) = &ouvert.profil.age {
+                        reponse.on_hover_text(&age.libelle);
+                    }
+                });
                 entete.col(|ui| {
                     ui.strong("Contrastes");
                 });
-                for n in 1..=4 {
+                for (n, nom) in &etapes {
                     entete.col(|ui| {
-                        ui.strong(n.to_string());
+                        ui.strong(n.to_string()).on_hover_text(*nom);
                     });
                 }
                 entete.col(|ui| {
                     ui.strong("Validation")
-                        .on_hover_text("avis de l'opérateur, étapes 1 à 4");
+                        .on_hover_text(format!("avis de l'opérateur, étapes 1 à {}", etapes.len()));
                 });
                 entete.col(|_| {});
             })
@@ -475,15 +506,15 @@ impl EcranOuverture {
                         ui.label(ouvert.libelle(ligne));
                     });
                     rangee.col(|ui| {
-                        ui.label(ouvert.age(ligne).map(format_age).unwrap_or_else(|| "—".to_owned()));
+                        ui.label(ouvert.age_ecrit(ligne).unwrap_or_else(|| "—".to_owned()));
                     });
                     rangee.col(|ui| {
                         ui.label(session.contrastes().into_iter().collect::<Vec<_>>().join(" "));
                     });
-                    for etat in &ligne.etats {
-                        rangee.col(|ui| pastille_etat(ui, etat));
+                    for etape in &etapes_bids {
+                        rangee.col(|ui| pastille_etat(ui, ouvert.etat(ligne, *etape)));
                     }
-                    rangee.col(|ui| avis_session(ui, &ligne.qc));
+                    rangee.col(|ui| avis_session(ui, &ligne.qc, &etapes_bids));
                     rangee.col(|_| {});
                     let reponse = rangee.response();
                     if reponse.clicked() {
@@ -496,30 +527,29 @@ impl EcranOuverture {
             });
     }
 
-    fn entete_triable(&mut self, ui: &mut Ui, titre: &str, tri: Tri) {
+    fn entete_triable(&mut self, ui: &mut Ui, titre: &str, tri: Tri) -> egui::Response {
         let fleche = match (self.tri == tri, self.croissant) {
             (false, _) => "",
             (true, true) => " ⏶",
             (true, false) => " ⏷",
         };
-        if ui
-            .add(egui::Button::new(RichText::new(format!("{titre}{fleche}")).strong()).frame(false))
-            .clicked()
-        {
+        let reponse = ui.add(egui::Button::new(RichText::new(format!("{titre}{fleche}")).strong()).frame(false));
+        if reponse.clicked() {
             if self.tri == tri {
                 self.croissant = !self.croissant;
             } else {
                 (self.tri, self.croissant) = (tri, true);
             }
         }
+        reponse
     }
 }
 
-/// Avis de l'opérateur pour les quatre étapes : ✓ validé, ? à revoir, ✗ rejeté, · non évalué.
-fn avis_session(ui: &mut Ui, qc: &Qc) {
+/// Avis de l'opérateur pour les étapes du profil : ✓ validé, ? à revoir, ✗ rejeté, · non évalué.
+fn avis_session(ui: &mut Ui, qc: &Qc, etapes: &[Etape]) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        for etape in Etape::TOUTES {
+        for &etape in etapes {
             let (signe, couleur, detail) = match qc.evaluation(etape) {
                 Some(e) => {
                     let (s, c) = match e.avis {
@@ -579,12 +609,6 @@ pub fn chemin_recent(jeu: &JeuBids) -> &Path {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn age_en_semaines_avec_virgule() {
-        assert_eq!(format_age(30.5), "30,5 SA");
-        assert_eq!(format_age(35.71), "35,7 SA");
-    }
 
     #[test]
     fn recents_sans_doublon_et_bornes() {

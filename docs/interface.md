@@ -4,6 +4,10 @@ Spécification des écrans, d'après la maquette (5 écrans : Ouverture + 4 ongl
 document décrit **ce que chaque écran montre et d'où viennent les données** ; la maquette fait
 foi pour la disposition.
 
+La barre d'étapes, l'âge de l'en-tête et du tableau des sessions viennent du **profil** du jeu ouvert
+([profils.md](profils.md)). Les onglets 1 à 4 décrits ici sont ceux du profil fœtal ; le profil ULF a ses
+propres écrans (1 Acquisition, 2 Super-résolution).
+
 ## Gabarit commun aux onglets 1 à 4
 
 ```

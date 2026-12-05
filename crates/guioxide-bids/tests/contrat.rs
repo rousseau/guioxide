@@ -146,7 +146,7 @@ fn le_jeu_est_indexe_et_les_quatre_etapes_sont_terminees() {
     let sujet = &jeu.sujets[0];
     let session = &sujet.sessions[0];
     assert_eq!(session.piles.len(), 3);
-    assert_eq!(session.age_gestationnel, Some(32.0));
+    assert_eq!(session.age, Some(32.0));
     let derivees = racine.join("derivatives");
     for etape in Etape::TOUTES {
         let etat = etat_etape(etape, &derivees, sujet, session);

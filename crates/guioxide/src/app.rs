@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use egui::{Align, FontFamily, FontId, Key, KeyboardShortcut, Layout, Modifiers, RichText, Ui};
 use guioxide_bids::{CheminsSession, Etape, EtatEtape, maintenant_iso};
 use guioxide_geom::PointMonde;
+use guioxide_profil::{Profil, SortieUlf, Vue};
 use guioxide_view::{pastille_etat, polices, theme};
 
 use crate::calculs::{self as calc, Calculs, Contexte};
@@ -28,15 +29,21 @@ enum Choix {
     Capture,
 }
 
-/// Un onglet : l'écran d'ouverture ou une étape de la chaîne.
+/// Un onglet : l'écran d'ouverture ou une étape de la barre du profil, désignée par la vue qui la montre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Onglet {
     Ouverture,
-    Etape(Etape),
+    Vue(Vue),
 }
 
 pub struct Application {
     ouvert: Option<JeuOuvert>,
+    /// Dossier de sortie de `medx ulf` ouvert (profil ULF), à la place d'un jeu BIDS.
+    ulf: Option<SortieUlf>,
+    /// Profil du jeu ou du dossier ouvert : barre d'étapes, âge, contrastes.
+    profil: Profil,
+    /// Profil demandé par `--profil`, pour les jeux BIDS ; sinon le fœtal.
+    profil_demande: Option<Profil>,
     chargement: Option<Chargement>,
     /// Dernière erreur d'ouverture, affichée jusqu'à la prochaine tentative.
     erreur: Option<String>,
@@ -51,8 +58,8 @@ pub struct Application {
     visualisation: Visualisation,
     /// Contexte wgpu d'eframe, pour la vue 3D.
     rendu: Option<egui_wgpu::RenderState>,
-    /// Options de la ligne de commande appliquées à l'ouverture du jeu (`--onglet`, `--session`).
-    onglet_initial: Option<Etape>,
+    /// Options de la ligne de commande appliquées à l'ouverture du jeu (`--onglet` : numéro d'étape, `--session`).
+    onglet_initial: Option<u8>,
     session_initiale: Option<String>,
     capture: Option<Capture>,
     /// `--capture` : jeu ouvert seulement quand la fenêtre a sa taille de capture (le cadrage des vues se fixe à la
@@ -72,7 +79,10 @@ pub struct Application {
 #[derive(Default)]
 pub struct Options {
     pub jeu: Option<PathBuf>,
-    pub onglet: Option<Etape>,
+    /// Numéro de l'étape à ouvrir (1 à 9, selon le profil).
+    pub onglet: Option<u8>,
+    /// Profil des jeux BIDS (`--profil`) ; un dossier de `medx ulf` prend toujours le profil ULF.
+    pub profil: Option<Profil>,
     /// Texte contenu dans le libellé de la session à ouvrir (`sub-01 / ses-02`).
     pub session: Option<String>,
     /// Capturer la fenêtre dans ce fichier une fois les données affichées, puis quitter.
@@ -92,6 +102,7 @@ impl Application {
             capture,
             piles,
             calculs,
+            profil,
         } = options;
         let recents = cc
             .storage
@@ -99,6 +110,9 @@ impl Application {
             .unwrap_or_default();
         let mut app = Self {
             ouvert: None,
+            ulf: None,
+            profil: profil.clone().unwrap_or_else(Profil::foetal),
+            profil_demande: profil,
             chargement: None,
             erreur: None,
             sortie: Sortie::Etude,
@@ -139,10 +153,42 @@ impl Application {
         app
     }
 
+    /// Ouvre un dossier : sortie de `medx ulf` (profil ULF, lue tout de suite : fichiers légers), sinon jeu BIDS
+    /// (indexé en arrière-plan, avec le profil demandé ou le fœtal).
     fn ouvrir(&mut self, ctx: &egui::Context, chemin: PathBuf, sortie: Sortie) {
         self.erreur = None;
-        self.chargement = Some(Chargement::ouvrir(ctx, chemin, sortie.clone()));
+        if guioxide_profil::est_sortie_ulf(&chemin) {
+            self.ouvrir_ulf(&chemin);
+            return;
+        }
+        let profil = self.profil_demande.clone().unwrap_or_else(Profil::foetal);
+        self.chargement = Some(Chargement::ouvrir(ctx, chemin, sortie.clone(), profil));
         self.sortie = sortie;
+    }
+
+    fn ouvrir_ulf(&mut self, chemin: &std::path::Path) {
+        let sortie = SortieUlf::lire(chemin);
+        let profil = Profil::ulf();
+        // Onglet demandé, sinon la dernière étape (le volume reconstruit).
+        let vue = self
+            .onglet_initial
+            .take()
+            .and_then(|n| profil.etape(n))
+            .or(profil.etapes.last())
+            .map_or(profil.premiere_vue(), |e| e.vue);
+        self.onglet = Onglet::Vue(vue);
+        ouverture::memoriser(
+            &mut self.recents,
+            Recent {
+                chemin: sortie.dossier.clone(),
+                sortie: Sortie::Etude,
+            },
+        );
+        self.ouvert = None;
+        self.selection = None;
+        self.session_initiale = None;
+        self.ulf = Some(sortie);
+        self.profil = profil;
     }
 
     fn choisir_dossier(&mut self, ctx: &egui::Context) {
@@ -187,8 +233,14 @@ impl Application {
                         None if self.onglet_initial.is_some() => (!ouvert.lignes.is_empty()).then_some(0),
                         None => (ouvert.lignes.len() == 1).then_some(0),
                     };
-                    self.onglet = self.onglet_initial.take().map_or(Onglet::Ouverture, Onglet::Etape);
+                    self.onglet = self
+                        .onglet_initial
+                        .take()
+                        .and_then(|n| ouvert.profil.etape(n))
+                        .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue));
                 }
+                self.ulf = None;
+                self.profil = ouvert.profil.clone();
                 let chemin = ouverture::chemin_recent(&ouvert.jeu).to_path_buf();
                 ouverture::memoriser(
                     &mut self.recents,
@@ -210,24 +262,32 @@ impl Application {
             Action::ChoisirPiles => self.import.choisir_piles(ctx),
             Action::ChangerSortie(sortie) => {
                 if let Some(ouvert) = &self.ouvert {
-                    self.chargement = Some(Chargement::recalculer(ctx, ouvert.jeu.clone(), sortie.clone()));
+                    self.chargement = Some(Chargement::recalculer(ctx, ouvert, sortie.clone()));
                 }
                 self.sortie = sortie;
             }
             Action::OuvrirSession => {
                 if self.selection.is_some() {
-                    self.onglet = Onglet::Etape(Etape::Examen);
+                    self.onglet = Onglet::Vue(self.profil.premiere_vue());
                 }
             }
         }
     }
 
     fn etat(&self, etape: Etape) -> Option<&EtatEtape> {
-        let ligne = self.ouvert.as_ref()?.lignes.get(self.selection?)?;
-        Some(&ligne.etats[usize::from(etape.numero() - 1)])
+        let ouvert = self.ouvert.as_ref()?;
+        Some(ouvert.etat(ouvert.lignes.get(self.selection?)?, etape))
     }
 
-    /// `1`…`4` changent d'onglet ; `Ctrl/Cmd + O` ouvre un jeu ; un dossier déposé est ouvert, des fichiers NIfTI
+    /// État de l'étape montrée par `vue` : dans le dossier ULF, ou dans les dérivées de la session choisie.
+    fn etat_vue(&self, vue: Vue) -> Option<EtatEtape> {
+        match &self.ulf {
+            Some(ulf) => Some(ulf.etat(vue)),
+            None => self.etat(vue.etape_bids()?).cloned(),
+        }
+    }
+
+    /// `1`…`9` changent d'onglet (étapes du profil) ; `Ctrl/Cmd + O` ouvre un jeu ; un dossier déposé est ouvert, des fichiers NIfTI
     /// déposés vont dans une nouvelle séance.
     fn raccourcis(&mut self, ctx: &egui::Context) {
         let depose = ouverture::depot(ctx);
@@ -251,12 +311,22 @@ impl Application {
         if ctx.memory(|m| m.focused().is_some()) {
             return; // un champ de saisie a le focus : les chiffres lui reviennent
         }
-        let touches = [(Key::Num1, 1), (Key::Num2, 2), (Key::Num3, 3), (Key::Num4, 4)];
-        for (touche, n) in touches {
+        let touches = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        for (n, touche) in (1..).zip(touches) {
             if ctx.input(|i| i.key_pressed(touche))
-                && let Some(etape) = Etape::depuis_numero(n)
+                && let Some(etape) = self.profil.etape(n)
             {
-                self.onglet = Onglet::Etape(etape);
+                self.onglet = Onglet::Vue(etape.vue);
             }
         }
     }
@@ -265,21 +335,31 @@ impl Application {
         ui.horizontal(|ui| {
             ui.label(RichText::new("guioxide").font(FontId::new(16.0, FontFamily::Name(polices::SEMI_GRAS.into()))));
             ui.separator();
-            match &self.ouvert {
-                Some(ouvert) => {
+            match (&self.ouvert, &self.ulf) {
+                (_, Some(ulf)) => {
+                    ui.label(RichText::new(&self.profil.nom).color(theme::TEXTE_SECONDAIRE))
+                        .on_hover_text(&self.profil.description);
+                    ui.label(RichText::new("/").color(theme::TEXTE_SECONDAIRE));
+                    ui.strong(&ulf.nom).on_hover_text(ulf.dossier.display().to_string());
+                    let plans = ulf.plans().join(" ");
+                    if !plans.is_empty() {
+                        ui.label(RichText::new(format!("Plans : {plans}")).color(theme::TEXTE_SECONDAIRE));
+                    }
+                }
+                (Some(ouvert), None) => {
                     ui.label(&ouvert.jeu.nom);
                     if let Some(ligne) = self.selection.and_then(|i| ouvert.lignes.get(i)) {
                         ui.label(RichText::new("/").color(theme::TEXTE_SECONDAIRE));
                         ui.strong(ouvert.libelle(ligne));
-                        if let Some(age) = ouvert.age(ligne) {
-                            ui.label(RichText::new(ouverture::format_age(age)).color(theme::TERMINE));
+                        if let Some(age) = ouvert.age_ecrit(ligne) {
+                            ui.label(RichText::new(age).color(theme::TERMINE));
                         }
                         let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
                         let contrastes = session.contrastes().into_iter().collect::<Vec<_>>().join(" ");
                         ui.label(RichText::new(format!("Contrastes : {contrastes}")).color(theme::TEXTE_SECONDAIRE));
                     }
                 }
-                None => {
+                (None, None) => {
                     ui.label(RichText::new("aucun jeu ouvert").color(theme::TEXTE_SECONDAIRE));
                 }
             }
@@ -312,12 +392,14 @@ impl Application {
         });
     }
 
-    /// Barre d'étapes : sessions, puis les quatre étapes avec leurs calculs (état, avancement, menu pour les lancer) ;
-    /// à droite, réglages et « Lancer la suite » (ou « Arrêter »).
+    /// Barre d'étapes : sessions, puis les étapes du profil avec leurs calculs (état, avancement, menu pour les
+    /// lancer) ; à droite, réglages et « Lancer la suite » (ou « Arrêter »).
     fn barre_etapes(&mut self, ui: &mut Ui) {
-        let etats: Vec<EtatEtape> = Etape::TOUTES
+        let etats: Vec<EtatEtape> = self
+            .profil
+            .etapes
             .iter()
-            .map(|e| self.etat(*e).cloned().unwrap_or(EtatEtape::NonFaite))
+            .map(|e| self.etat_vue(e.vue).unwrap_or(EtatEtape::NonFaite))
             .collect();
         let choisie = self
             .ouvert
@@ -352,7 +434,16 @@ impl Application {
                 egui::ScrollArea::horizontal()
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| etapes(&mut self.onglet, &mut self.calculs, ui, &etats, contexte.as_ref()));
+                        ui.horizontal(|ui| {
+                            etapes(
+                                &mut self.onglet,
+                                &mut self.calculs,
+                                ui,
+                                &self.profil,
+                                &etats,
+                                contexte.as_ref(),
+                            )
+                        });
                     });
             });
         });
@@ -362,13 +453,18 @@ impl Application {
         ui.horizontal(|ui| {
             let outil = match self.onglet {
                 Onglet::Ouverture => concat!("guioxide ", env!("CARGO_PKG_VERSION")),
-                Onglet::Etape(etape) => etape.outil(),
+                Onglet::Vue(vue) => self
+                    .profil
+                    .numero(vue)
+                    .and_then(|n| self.profil.etape(n))
+                    .map_or("", |e| e.outil.as_str()),
             };
             ui.label(RichText::new(outil).monospace().color(theme::TEXTE_SECONDAIRE));
             ui.separator();
-            let derivees = match &self.ouvert {
-                Some(o) => self.sortie.derivees(&o.jeu).display().to_string(),
-                None => "aucune dérivée affichée".to_owned(),
+            let derivees = match (&self.ouvert, &self.ulf) {
+                (_, Some(ulf)) => ulf.dossier.display().to_string(),
+                (Some(o), None) => self.sortie.derivees(&o.jeu).display().to_string(),
+                (None, None) => "aucune dérivée affichée".to_owned(),
             };
             ui.label(RichText::new(derivees).monospace().color(theme::TEXTE_SECONDAIRE));
             if let Some(chargement) = &self.chargement {
@@ -430,8 +526,17 @@ impl Application {
         }
     }
 
-    /// Onglets 1 à 4 : écran de l'étape pour la session choisie, ou gabarit vide.
-    fn ecran_etape(&mut self, ui: &mut Ui, etape: Etape) {
+    /// Onglets des étapes : écran de l'étape pour le dossier ULF ou la session choisie, ou gabarit vide.
+    fn ecran_etape(&mut self, ui: &mut Ui, vue: Vue) {
+        if let Some(ulf) = &self.ulf {
+            self.visualisation.suivre(&ulf.dossier, 0);
+            self.visualisation.ulf(ui, ulf, vue, &mut self.curseur);
+            return;
+        }
+        let Some(etape) = vue.etape_bids() else {
+            self.gabarit_vide(ui, vue);
+            return;
+        };
         let session = self
             .ouvert
             .as_ref()
@@ -463,33 +568,38 @@ impl Application {
             }
             return;
         }
-        self.gabarit_vide(ui, etape);
+        self.gabarit_vide(ui, vue);
     }
 
-    /// Gabarit des onglets 1 à 4 : données de l'étape à gauche, visualiseur au centre, qualité à droite.
-    fn gabarit_vide(&self, ui: &mut Ui, etape: Etape) {
-        egui::Panel::left(("donnees", etape.numero()))
+    /// Gabarit des onglets d'étape : données de l'étape à gauche, visualiseur au centre, qualité à droite.
+    fn gabarit_vide(&self, ui: &mut Ui, vue: Vue) {
+        let numero = self.profil.numero(vue).unwrap_or(0);
+        let (libelle, outil) = match self.profil.etape(numero) {
+            Some(e) => (format!("{numero} {}", e.nom), e.outil.as_str()),
+            None => (format!("{vue:?}"), ""),
+        };
+        egui::Panel::left(("donnees", numero))
             .max_size(480.0)
             .resizable(true)
             .default_size(260.0)
             .show(ui, |ui| {
                 ui.strong("Données de l'étape");
-                ui.label(RichText::new(format!("fichiers {}", etape.outil())).color(theme::TEXTE_SECONDAIRE));
+                ui.label(RichText::new(format!("fichiers {outil}")).color(theme::TEXTE_SECONDAIRE));
             });
-        egui::Panel::right(("qualite", etape.numero()))
+        egui::Panel::right(("qualite", numero))
             .max_size(480.0)
             .resizable(true)
             .default_size(280.0)
             .show(ui, |ui| {
                 ui.strong("Qualité et paramètres");
-                if let Some(EtatEtape::Erreur(message)) = self.etat(etape) {
+                if let Some(EtatEtape::Erreur(message)) = self.etat_vue(vue) {
                     ui.label(RichText::new(message).color(theme::ERREUR));
                 }
             });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.centered_and_justified(|ui| {
                 let texte = match self.selection {
-                    Some(_) => format!("Visualiseur · {etape}"),
+                    Some(_) => format!("Visualiseur · {libelle}"),
                     None => "Choisir une session sur l'écran d'ouverture".to_owned(),
                 };
                 ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
@@ -524,7 +634,7 @@ impl eframe::App for Application {
         let mut actions = Vec::new();
         match self.onglet {
             Onglet::Ouverture => self.ecran_ouverture(ui, &mut actions),
-            Onglet::Etape(etape) => self.ecran_etape(ui, etape),
+            Onglet::Vue(vue) => self.ecran_etape(ui, vue),
         }
         // Une validation enregistrée met à jour la ligne du tableau des sessions.
         if let Some(qc) = self.visualisation.validation_modifiee()
@@ -540,14 +650,14 @@ impl eframe::App for Application {
             self.executer(&ctx, action);
         }
         if let Some(Demande::Ouvrir(racine)) = self.import.afficher(&ctx) {
-            self.onglet_initial = Some(Etape::Examen);
+            self.onglet_initial = Some(1);
             self.ouvrir(&ctx, racine, Sortie::Etude);
         }
         self.calculs.actualiser(&ctx);
         // Une étape de calcul terminée : états du tableau et vues relus.
         if self.chargement.is_none() && self.calculs.a_relire() {
             if let Some(ouvert) = &self.ouvert {
-                self.chargement = Some(Chargement::recalculer(&ctx, ouvert.jeu.clone(), self.sortie.clone()));
+                self.chargement = Some(Chargement::recalculer(&ctx, ouvert, self.sortie.clone()));
             }
             self.visualisation.relire();
         }
@@ -562,13 +672,20 @@ impl eframe::App for Application {
     }
 }
 
-/// « Sessions », puis chaque étape (état, nom, pastilles de ses calculs).
-fn etapes(onglet: &mut Onglet, calculs: &mut Calculs, ui: &mut Ui, etats: &[EtatEtape], contexte: Option<&Contexte>) {
+/// « Sessions », puis chaque étape du profil (état, numéro et nom, pastilles de ses calculs).
+fn etapes(
+    onglet: &mut Onglet,
+    calculs: &mut Calculs,
+    ui: &mut Ui,
+    profil: &Profil,
+    etats: &[EtatEtape],
+    contexte: Option<&Contexte>,
+) {
     ui.selectable_value(onglet, Onglet::Ouverture, "Sessions")
         .on_hover_text("jeu ouvert, choix de la session et de la sortie");
-    for (etape, etat) in Etape::TOUTES.into_iter().zip(etats) {
+    for ((n, etape), etat) in (1..).zip(&profil.etapes).zip(etats) {
         ui.label(RichText::new("›").color(theme::TEXTE_SECONDAIRE));
-        let actif = *onglet == Onglet::Etape(etape);
+        let actif = *onglet == Onglet::Vue(etape.vue);
         egui::Frame::new()
             .fill(if actif {
                 theme::ACCENT_DOUX
@@ -585,16 +702,16 @@ fn etapes(onglet: &mut Onglet, calculs: &mut Calculs, ui: &mut Ui, etats: &[Etat
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     pastille_etat(ui, etat);
-                    let titre = RichText::new(etape.to_string()).strong();
+                    let titre = RichText::new(format!("{n} {}", etape.nom)).strong();
                     let titre = if actif { titre.color(theme::ACCENT) } else { titre };
                     if ui
                         .add(egui::Label::new(titre).sense(egui::Sense::click()))
-                        .on_hover_text(format!("voir les résultats · touche {}", etape.numero()))
+                        .on_hover_text(format!("voir les résultats · touche {n}"))
                         .clicked()
                     {
-                        *onglet = Onglet::Etape(etape);
+                        *onglet = Onglet::Vue(etape.vue);
                     }
-                    if let Some(cx) = contexte {
+                    if let (Some(cx), Some(etape)) = (contexte, etape.vue.etape_bids()) {
                         for c in calc::calculs_de(etape) {
                             calculs.pastille(ui, *c, cx);
                         }

@@ -11,6 +11,7 @@ description = "Interface graphique de la suite oxide pour l'IRM fœtale"
 guioxide-bids.workspace = true
 guioxide-geom.workspace = true
 guioxide-view.workspace = true
+guioxide-profil.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui_extras.workspace = true
