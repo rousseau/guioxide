@@ -61,6 +61,27 @@ propres écrans (1 Acquisition, 2 Super-résolution).
   Les états du tableau sont recalculés quand on change de sortie.
 - Bouton « Ouvrir sub-X / ses-Y → » : onglet 1.
 
+**Fichiers ajoutés et jeu libre**
+
+Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni les renommer.
+
+- Ce qu'on dépose décide de ce qui se passe :
+  - des piles seules, rien d'ouvert : nouvelle séance (comme avant) ;
+  - un dossier de `medx ulf`, une racine BIDS, ou un dossier d'un jeu BIDS sans séance choisie : il est ouvert ;
+  - tout le reste (fichiers de tout type, dossier d'essai) : ajouté à la séance choisie, ou, si rien
+    n'est ouvert, un **jeu libre** en mémoire.
+- Un dossier est parcouru sur 4 niveaux ; un dossier de run de gyroxide compte pour un seul run.
+- Fenêtre « Fichiers ajoutés » (bouton « Fichiers ajoutés (n) » de l'en-tête, ou « Voir la liste ») :
+  une ligne par fichier avec son rôle (deviné, modifiable), la pile d'un masque, une étiquette d'essai
+  et « Retirer ». Quand plusieurs fichiers ont le même rôle, un bouton radio choisit celui qu'affichent
+  les vues ; les autres restent dans la liste.
+- La liste d'une séance BIDS est écrite dans `derivatives/guioxide/…_desc-ajouts.json`
+  (voir [Contrat de données](donnees.md#fichiers-ajoutés-à-la-main)).
+- Jeu libre : rien n'est écrit, pas de calcul ni de validation ; « Rouvrir le dernier jeu libre » sur
+  l'écran vide le retrouve.
+- En ligne de commande : `guioxide <fichiers ou dossiers…>` ouvre un jeu libre (sauf des piles seules),
+  `guioxide <jeu BIDS> --ajouter <chemin>` ajoute à la première séance.
+
 ## 1 · Examen
 
 - **Gauche** : piles `T2w` de la session (une ligne par fichier) : plan des coupes **dans le repère

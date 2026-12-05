@@ -28,6 +28,24 @@ impl Dialogue<Vec<PathBuf>> {
     }
 }
 
+impl Dialogue<Vec<PathBuf>> {
+    /// Choix de plusieurs fichiers, de tout type.
+    pub fn tous_fichiers(ctx: &egui::Context, titre: &str) -> Self {
+        let futur = rfd::AsyncFileDialog::new().set_title(titre).pick_files();
+        lancer(ctx, async move {
+            futur.await.map(|f| f.iter().map(|f| f.path().to_path_buf()).collect())
+        })
+    }
+
+    /// Choix de plusieurs dossiers.
+    pub fn dossiers(ctx: &egui::Context, titre: &str) -> Self {
+        let futur = rfd::AsyncFileDialog::new().set_title(titre).pick_folders();
+        lancer(ctx, async move {
+            futur.await.map(|f| f.iter().map(|f| f.path().to_path_buf()).collect())
+        })
+    }
+}
+
 impl Dialogue {
     /// Choix d'un dossier.
     pub fn dossier(ctx: &egui::Context, titre: &str) -> Dialogue {

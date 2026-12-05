@@ -34,7 +34,8 @@
 
 ```
 crates/
-  guioxide-bids/     indexation d'un jeu BIDS et de ses dérivées ; état d'avancement par sujet/session
+  guioxide-bids/     indexation d'un jeu BIDS et de ses dérivées ; état d'avancement par sujet/session ;
+                     fichiers ajoutés à la main (rôle deviné, liste desc-ajouts.json)
   guioxide-data/     chargement : volumes (via medoxide-core), maillages (via surfoxide-io),
                      TSV (qualité, poses, étiquettes), séquences de simulation ; cache
   guioxide-geom/     repères : voxel ↔ monde (RAS, mm), plans de coupe, intersection maillage/plan
@@ -124,6 +125,10 @@ Application
 - L'**état d'avancement** d'une étape est déduit de la présence et de la validité des
   fichiers du contrat, dans le répertoire de sortie choisi. guioxide n'a pas de base de
   données propre.
+- Les **fichiers ajoutés** à la main passent par `CheminsSession` : chaque accesseur (masque,
+  volume, segmentation…) rend d'abord le fichier ajouté choisi pour ce rôle, sinon celui du
+  contrat. Les vues n'ont donc rien à savoir des ajouts ; un jeu libre est une `CheminsSession`
+  sans racine BIDS ni dérivées.
 
 ## Géométrie : règle unique
 

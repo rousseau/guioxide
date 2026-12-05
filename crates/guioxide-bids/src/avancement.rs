@@ -11,11 +11,19 @@ use crate::{Etape, EtatEtape};
 
 /// États des quatre étapes d'une session, lus dans `derivees` (le dossier `derivatives/` de la sortie choisie).
 pub fn etats_session(derivees: &Path, sujet: &Sujet, session: &Session) -> [EtatEtape; 4] {
-    Etape::TOUTES.map(|e| etat_etape(e, derivees, sujet, session))
+    etats_chemins(&CheminsSession::new(derivees, sujet, session), session)
+}
+
+/// États des quatre étapes d'une session d'après ses chemins (fichiers ajoutés compris).
+pub fn etats_chemins(chemins: &CheminsSession, session: &Session) -> [EtatEtape; 4] {
+    Etape::TOUTES.map(|e| etat_chemins(e, chemins, session))
 }
 
 pub fn etat_etape(etape: Etape, derivees: &Path, sujet: &Sujet, session: &Session) -> EtatEtape {
-    let chemins = CheminsSession::new(derivees, sujet, session);
+    etat_chemins(etape, &CheminsSession::new(derivees, sujet, session), session)
+}
+
+fn etat_chemins(etape: Etape, chemins: &CheminsSession, session: &Session) -> EtatEtape {
     match etape {
         Etape::Examen => {
             let masques: Vec<PathBuf> = session
@@ -38,7 +46,7 @@ pub fn etat_etape(etape: Etape, derivees: &Path, sujet: &Sujet, session: &Sessio
                 _ => EtatEtape::NonFaite,
             }
         }
-        Etape::Simulation => etat_simulation(&chemins.simulations()),
+        Etape::Simulation => etat_simulation(&chemins.simulations(), &chemins.runs_ajoutes()),
     }
 }
 
@@ -86,9 +94,9 @@ fn verifier(chemin: &Path) -> Option<Result<(), String>> {
 
 /// Au moins un run `done` → terminée ; sinon un run `running` → en cours ; sinon un run `failed` → erreur.
 /// Un `status.json` illisible met l'étape en erreur.
-fn etat_simulation(dossier: &Path) -> EtatEtape {
+fn etat_simulation(dossier: &Path, ajoutes: &[(String, PathBuf)]) -> EtatEtape {
     let mut etats = Vec::new();
-    for (_, run) in lister_runs(dossier) {
+    for (_, run) in lister_runs(dossier).into_iter().chain(ajoutes.iter().cloned()) {
         let chemin = run.join("status.json");
         if !chemin.exists() {
             continue;

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use egui::{Align, FontFamily, FontId, Key, KeyboardShortcut, Layout, Modifiers, RichText, Ui};
-use guioxide_bids::{CheminsSession, Etape, EtatEtape, maintenant_iso};
+use guioxide_bids::{Ajouts, Etape, EtatEtape, Role, maintenant_iso};
 use guioxide_geom::PointMonde;
 use guioxide_profil::{Profil, SortieUlf, Vue};
 use guioxide_view::{pastille_etat, polices, theme};
@@ -19,6 +19,8 @@ use crate::ouverture::{self, Action, Chargement, EcranOuverture, JeuOuvert, Rece
 const CLE_RECENTS: &str = "recents";
 /// Clé du nom de l'opérateur (validation).
 const CLE_OPERATEUR: &str = "operateur";
+/// Clé du dernier jeu libre (liste des fichiers ajoutés, au format de `desc-ajouts.json`).
+const CLE_LIBRE: &str = "jeu_libre";
 /// Clés des réglages des calculs et des durées mesurées des étapes.
 const CLE_REGLAGES: &str = "calculs_reglages";
 const CLE_DUREES: &str = "calculs_durees";
@@ -62,9 +64,17 @@ pub struct Application {
     onglet_initial: Option<u8>,
     session_initiale: Option<String>,
     capture: Option<Capture>,
-    /// `--capture` : jeu ouvert seulement quand la fenêtre a sa taille de capture (le cadrage des vues se fixe à la
-    /// première image affichée).
-    jeu_differe: Option<PathBuf>,
+    /// `--capture` : jeu (un chemin) ou jeu libre (plusieurs) ouvert seulement quand la fenêtre a sa taille de capture
+    /// (le cadrage des vues se fixe à la première image affichée).
+    jeu_differe: Option<Vec<PathBuf>>,
+    /// `--ajouter` : fichiers à ajouter à la séance choisie, une fois le jeu ouvert.
+    ajouts_differes: Vec<PathBuf>,
+    /// Fenêtre de choix de fichiers ou de dossiers à ajouter.
+    dialogue_ajout: Option<Dialogue<Vec<PathBuf>>>,
+    /// Fenêtre « Fichiers ajoutés » ouverte.
+    fenetre_ajouts: bool,
+    /// Dernier jeu libre, gardé dans les préférences pour le rouvrir.
+    dernier_libre: Option<Ajouts>,
     /// Message de la barre de pied (capture enregistrée…).
     message: Option<String>,
     /// Fenêtre de choix de fichier ouverte (une seule à la fois).
@@ -78,7 +88,11 @@ pub struct Application {
 /// Options de la ligne de commande.
 #[derive(Default)]
 pub struct Options {
-    pub jeu: Option<PathBuf>,
+    /// Chemins en argument : un jeu BIDS ou un dossier de `medx ulf` ; plusieurs chemins, ou un chemin qu'on ne
+    /// peut ouvrir comme jeu, font un jeu libre.
+    pub chemins: Vec<PathBuf>,
+    /// `--ajouter` : fichiers ajoutés à la séance ouverte (`--session`, sinon la première).
+    pub ajouts: Vec<PathBuf>,
     /// Numéro de l'étape à ouvrir (1 à 9, selon le profil).
     pub onglet: Option<u8>,
     /// Profil des jeux BIDS (`--profil`) ; un dossier de `medx ulf` prend toujours le profil ULF.
@@ -87,8 +101,6 @@ pub struct Options {
     pub session: Option<String>,
     /// Capturer la fenêtre dans ce fichier une fois les données affichées, puis quitter.
     pub capture: Option<PathBuf>,
-    /// Piles NIfTI d'une nouvelle séance.
-    pub piles: Vec<PathBuf>,
     /// Ouvrir le journal des calculs.
     pub calculs: bool,
 }
@@ -96,11 +108,11 @@ pub struct Options {
 impl Application {
     pub fn new(cc: &eframe::CreationContext<'_>, options: Options) -> Self {
         let Options {
-            jeu,
+            chemins,
+            ajouts,
             onglet,
             session,
             capture,
-            piles,
             calculs,
             profil,
         } = options;
@@ -127,12 +139,21 @@ impl Application {
             session_initiale: session,
             capture: capture.map(|c| Capture::new(c, true, true).a_l_echelle_un(crate::capture::TAILLE_FENETRE)),
             jeu_differe: None,
+            ajouts_differes: ajouts,
+            dialogue_ajout: None,
+            fenetre_ajouts: false,
+            dernier_libre: None,
             message: None,
             dialogue: None,
             import: Import::default(),
             calculs: Calculs::default(),
         };
         if let Some(s) = cc.storage {
+            let libre: Option<String> = eframe::get_value(s, CLE_LIBRE);
+            app.dernier_libre = libre
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .and_then(|v| Ajouts::depuis_json(&v).ok())
+                .filter(|a| !a.is_empty());
             app.calculs.reglages = eframe::get_value(s, CLE_REGLAGES).unwrap_or_default();
             app.calculs.durees = eframe::get_value(s, CLE_DUREES).unwrap_or_default();
         }
@@ -140,17 +161,113 @@ impl Application {
         // Opérateur : celui de la dernière validation, sinon le compte de la session.
         let operateur: Option<String> = cc.storage.and_then(|s| eframe::get_value(s, CLE_OPERATEUR));
         *app.visualisation.operateur() = operateur.or_else(|| std::env::var("USER").ok()).unwrap_or_default();
-        if !piles.is_empty() {
-            app.import.ajouter(piles);
-        }
-        if let Some(chemin) = jeu {
-            if app.capture.is_some() {
-                app.jeu_differe = Some(chemin);
+        if !chemins.is_empty() {
+            if app.ajouts_differes.is_empty() && seulement_des_piles(&chemins) {
+                // Des piles seules : nouvelle séance, comme avant le jeu libre.
+                app.import.ajouter(chemins);
+            } else if app.capture.is_some() {
+                app.jeu_differe = Some(chemins);
             } else {
-                app.ouvrir(&cc.egui_ctx, chemin, Sortie::Etude);
+                app.ouvrir_chemins(&cc.egui_ctx, chemins);
             }
         }
         app
+    }
+
+    /// Un chemin qu'on peut ouvrir comme jeu (BIDS, dossier de `medx ulf`) est ouvert ; sinon, ou s'il y en a
+    /// plusieurs, ils font un nouveau jeu libre.
+    fn ouvrir_chemins(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>) {
+        match &chemins[..] {
+            [un] if ouvrable(un) => self.ouvrir(ctx, un.clone(), Sortie::Etude),
+            _ => self.jeu_libre(Ajouts::default(), &chemins),
+        }
+    }
+
+    /// Ouvre un jeu libre fait de `ajouts` complétés de `chemins`.
+    fn jeu_libre(&mut self, mut ajouts: Ajouts, chemins: &[PathBuf]) {
+        ajouts.ajouter(chemins, &[]);
+        let profil = self.profil_demande.clone().unwrap_or_else(Profil::foetal);
+        let ouvert = JeuOuvert::libre(ajouts, profil);
+        self.erreur = None;
+        self.ulf = None;
+        self.profil = ouvert.profil.clone();
+        self.selection = Some(0);
+        self.sortie = Sortie::Etude;
+        // Onglet demandé, sinon la première étape qui a quelque chose à montrer.
+        let numero = self.onglet_initial.take().or_else(|| {
+            let ligne = &ouvert.lignes[0];
+            ouvert
+                .profil
+                .etapes
+                .iter()
+                .position(|e| {
+                    e.vue
+                        .etape_bids()
+                        .is_some_and(|et| *ouvert.etat(ligne, et) != EtatEtape::NonFaite)
+                })
+                .map(|i| i as u8 + 1)
+        });
+        self.onglet = numero
+            .and_then(|n| ouvert.profil.etape(n))
+            .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue));
+        self.dernier_libre = Some(ouvert.lignes[0].ajouts.clone());
+        self.ouvert = Some(ouvert);
+        self.visualisation.relire();
+    }
+
+    /// Ajoute des fichiers à la séance choisie d'un jeu BIDS (liste enregistrée dans `derivatives/guioxide`), au jeu
+    /// libre ouvert, ou à un nouveau jeu libre.
+    fn ajouter_fichiers(&mut self, chemins: Vec<PathBuf>) {
+        if chemins.is_empty() {
+            return;
+        }
+        let sortie = self.sortie.clone();
+        let cible = self
+            .ouvert
+            .as_mut()
+            .filter(|_| self.ulf.is_none())
+            .zip(self.selection)
+            .filter(|(o, i)| *i < o.lignes.len() || o.libre);
+        match cible {
+            Some((ouvert, i)) => {
+                let i = if ouvert.libre { 0 } else { i };
+                let piles = ouvert.jeu.sujets[ouvert.lignes[i].sujet].sessions[ouvert.lignes[i].session]
+                    .piles
+                    .clone();
+                let n = ouvert.lignes[i].ajouts.ajouter(&chemins, &piles);
+                self.message = Some(if n > 0 {
+                    format!("{n} fichier(s) ajouté(s)")
+                } else {
+                    "déjà dans la liste des fichiers ajoutés".to_owned()
+                });
+                self.fenetre_ajouts = true;
+                self.ajouts_modifies(i, &sortie);
+            }
+            None => {
+                self.onglet_initial = None;
+                self.jeu_libre(Ajouts::default(), &chemins);
+                self.fenetre_ajouts = true;
+            }
+        }
+    }
+
+    /// Les ajouts de la ligne `i` ont changé : enregistrés (séance BIDS) ou mémorisés (jeu libre), états et vues relus.
+    fn ajouts_modifies(&mut self, i: usize, sortie: &Sortie) {
+        let Some(ouvert) = self.ouvert.as_mut() else { return };
+        ouvert.relire_ligne(i, sortie);
+        let ligne = &ouvert.lignes[i];
+        if ouvert.libre {
+            self.dernier_libre = Some(ligne.ajouts.clone());
+        } else {
+            let chemins = ouvert.chemins(ligne, sortie);
+            if let Err(e) = ligne
+                .ajouts
+                .ecrire(&chemins.fichier_ajouts(), &chemins.racine_guioxide())
+            {
+                self.message = Some(format!("⚠ liste des ajouts : {e}"));
+            }
+        }
+        self.visualisation.rafraichir();
     }
 
     /// Ouvre un dossier : sortie de `medx ulf` (profil ULF, lue tout de suite : fichiers légers), sinon jeu BIDS
@@ -241,6 +358,9 @@ impl Application {
                 }
                 self.ulf = None;
                 self.profil = ouvert.profil.clone();
+                if !self.ajouts_differes.is_empty() {
+                    self.selection = self.selection.or((!ouvert.lignes.is_empty()).then_some(0));
+                }
                 let chemin = ouverture::chemin_recent(&ouvert.jeu).to_path_buf();
                 ouverture::memoriser(
                     &mut self.recents,
@@ -250,8 +370,22 @@ impl Application {
                     },
                 );
                 self.ouvert = Some(ouvert);
+                if !self.ajouts_differes.is_empty() {
+                    let ajouts = std::mem::take(&mut self.ajouts_differes);
+                    self.ajouter_fichiers(ajouts);
+                }
             }
             Err(message) => self.erreur = Some(message),
+        }
+    }
+
+    fn choisir_ajouts(&mut self, ctx: &egui::Context, dossiers: bool) {
+        if self.dialogue_ajout.is_none() {
+            self.dialogue_ajout = Some(if dossiers {
+                Dialogue::dossiers(ctx, "Ajouter des dossiers (sortie d'un outil…)")
+            } else {
+                Dialogue::tous_fichiers(ctx, "Ajouter des fichiers")
+            });
         }
     }
 
@@ -260,8 +394,17 @@ impl Application {
             Action::Ouvrir(chemin, sortie) => self.ouvrir(ctx, chemin, sortie),
             Action::ChoisirDossier => self.choisir_dossier(ctx),
             Action::ChoisirPiles => self.import.choisir_piles(ctx),
+            Action::AjouterFichiers => self.choisir_ajouts(ctx, false),
+            Action::AjouterDossiers => self.choisir_ajouts(ctx, true),
+            Action::VoirAjouts => self.fenetre_ajouts = true,
+            Action::RouvrirLibre => {
+                if let Some(ajouts) = self.dernier_libre.clone() {
+                    self.jeu_libre(ajouts, &[]);
+                    self.fenetre_ajouts = true;
+                }
+            }
             Action::ChangerSortie(sortie) => {
-                if let Some(ouvert) = &self.ouvert {
+                if let Some(ouvert) = self.ouvert.as_ref().filter(|o| !o.libre) {
                     self.chargement = Some(Chargement::recalculer(ctx, ouvert, sortie.clone()));
                 }
                 self.sortie = sortie;
@@ -272,6 +415,11 @@ impl Application {
                 }
             }
         }
+    }
+
+    /// Ligne du tableau de la session choisie.
+    fn ligne_choisie(&self) -> Option<&ouverture::Ligne> {
+        self.ouvert.as_ref()?.lignes.get(self.selection?)
     }
 
     fn etat(&self, etape: Etape) -> Option<&EtatEtape> {
@@ -287,15 +435,21 @@ impl Application {
         }
     }
 
-    /// `1`…`9` changent d'onglet (étapes du profil) ; `Ctrl/Cmd + O` ouvre un jeu ; un dossier déposé est ouvert, des fichiers NIfTI
-    /// déposés vont dans une nouvelle séance.
+    /// `1`…`9` changent d'onglet (étapes du profil) ; `Ctrl/Cmd + O` ouvre un jeu. Dépôt dans la fenêtre : des piles
+    /// seules sans jeu ouvert vont dans une nouvelle séance ; un jeu BIDS ou un dossier de `medx ulf` est ouvert ;
+    /// le reste est ajouté à la séance choisie, ou fait un jeu libre.
     fn raccourcis(&mut self, ctx: &egui::Context) {
         let depose = ouverture::depot(ctx);
-        let (nifti, autres): (Vec<PathBuf>, Vec<PathBuf>) = depose.into_iter().partition(|p| import::est_nifti(p));
-        if !nifti.is_empty() {
-            self.import.ajouter(nifti);
-        } else if let Some(chemin) = autres.into_iter().next() {
-            self.ouvrir(ctx, chemin, Sortie::Etude);
+        let rien_d_ouvert = self.ouvert.is_none() && self.ulf.is_none();
+        if depose.is_empty() {
+        } else if rien_d_ouvert && seulement_des_piles(&depose) {
+            self.import.ajouter(depose);
+        } else if let [un] = &depose[..]
+            && a_ouvrir_au_depot(un, self.selection.is_some() && !rien_d_ouvert)
+        {
+            self.ouvrir(ctx, un.clone(), Sortie::Etude);
+        } else {
+            self.ajouter_fichiers(depose);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
             self.choisir_dossier(ctx);
@@ -348,7 +502,11 @@ impl Application {
                 }
                 (Some(ouvert), None) => {
                     ui.label(&ouvert.jeu.nom);
-                    if let Some(ligne) = self.selection.and_then(|i| ouvert.lignes.get(i)) {
+                    if let Some(ligne) = self
+                        .selection
+                        .and_then(|i| ouvert.lignes.get(i))
+                        .filter(|_| !ouvert.libre)
+                    {
                         ui.label(RichText::new("/").color(theme::TEXTE_SECONDAIRE));
                         ui.strong(ouvert.libelle(ligne));
                         if let Some(age) = ouvert.age_ecrit(ligne) {
@@ -377,6 +535,16 @@ impl Application {
                 {
                     self.import.ouvrir();
                 }
+                // Affiché seulement s'il y a des fichiers ajoutés : l'en-tête d'une séance sans ajout ne change pas.
+                let n_ajouts = self.ligne_choisie().map_or(0, |l| l.ajouts.fichiers.len());
+                if n_ajouts > 0
+                    && ui
+                        .button(format!("Fichiers ajoutés ({n_ajouts})"))
+                        .on_hover_text("rôles, essai affiché, étiquettes, retrait")
+                        .clicked()
+                {
+                    self.fenetre_ajouts = !self.fenetre_ajouts;
+                }
                 let pastille = match self.sortie {
                     Sortie::Etude => "Sortie : étude",
                     Sortie::Libre(_) => "Sortie : test",
@@ -401,9 +569,11 @@ impl Application {
             .iter()
             .map(|e| self.etat_vue(e.vue).unwrap_or(EtatEtape::NonFaite))
             .collect();
+        // Pas de calcul dans un jeu libre : il n'a pas de jeu BIDS où écrire.
         let choisie = self
             .ouvert
             .as_ref()
+            .filter(|o| !o.libre)
             .zip(self.selection)
             .and_then(|(o, i)| Some((o, o.lignes.get(i)?)));
         let prepare = choisie.map(|(ouvert, ligne)| {
@@ -412,9 +582,8 @@ impl Application {
                 Sortie::Libre(p) => Some(p.as_path()),
             };
             let seance = calc::seance(&ouvert.jeu, ligne.sujet, ligne.session, sortie);
-            let sujet = &ouvert.jeu.sujets[ligne.sujet];
-            let session = &sujet.sessions[ligne.session];
-            let chemins = CheminsSession::new(&self.sortie.derivees(&ouvert.jeu), sujet, session);
+            let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
+            let chemins = ouvert.chemins(ligne, &self.sortie);
             (seance, session, chemins)
         });
         let contexte = prepare.as_ref().map(|(seance, session, chemins)| Contexte {
@@ -463,6 +632,10 @@ impl Application {
             ui.separator();
             let derivees = match (&self.ouvert, &self.ulf) {
                 (_, Some(ulf)) => ulf.dossier.display().to_string(),
+                (Some(o), None) if o.libre => {
+                    let n = o.lignes.first().map_or(0, |l| l.ajouts.fichiers.len());
+                    format!("jeu libre : {n} fichier(s) ajouté(s), rien n'est écrit")
+                }
                 (Some(o), None) => self.sortie.derivees(&o.jeu).display().to_string(),
                 (None, None) => "aucune dérivée affichée".to_owned(),
             };
@@ -483,9 +656,9 @@ impl Application {
     /// Capture en cours : la demande quand c'est le moment, puis en rend compte (et ferme pour `--capture`).
     fn suivre_capture(&mut self, ctx: &egui::Context) {
         if self.capture.as_mut().is_some_and(|c| c.echelle_prete(ctx))
-            && let Some(chemin) = self.jeu_differe.take()
+            && let Some(chemins) = self.jeu_differe.take()
         {
-            self.ouvrir(ctx, chemin, Sortie::Etude);
+            self.ouvrir_chemins(ctx, chemins);
         }
         let occupe = self.visualisation.occupe() || self.chargement.is_some();
         let Some(capture) = &mut self.capture else { return };
@@ -520,8 +693,11 @@ impl Application {
                 .jeu(ui, ouvert, &self.sortie, &mut self.selection, actions),
             None => {
                 let survole = ouverture::depot_survole(ui.ctx());
-                egui::CentralPanel::default()
-                    .show(ui, |ui| self.ecran_ouverture.vide(ui, &self.recents, survole, actions));
+                let dernier_libre = self.dernier_libre.as_ref().map(|a| a.fichiers.len());
+                egui::CentralPanel::default().show(ui, |ui| {
+                    self.ecran_ouverture
+                        .vide(ui, &self.recents, dernier_libre, survole, actions)
+                });
             }
         }
     }
@@ -544,10 +720,9 @@ impl Application {
             .and_then(|(o, i)| Some((o, o.lignes.get(i)?, i)));
         if let Some((ouvert, ligne, i)) = session {
             let derivees = self.sortie.derivees(&ouvert.jeu);
-            let sujet = &ouvert.jeu.sujets[ligne.sujet];
-            let session = &sujet.sessions[ligne.session];
-            let chemins = CheminsSession::new(&derivees, sujet, session);
-            self.visualisation.suivre(&derivees, i);
+            let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
+            let chemins = ouvert.chemins(ligne, &self.sortie);
+            self.visualisation.suivre(chemins.derivees(), i);
             match etape {
                 Etape::Examen => self.visualisation.examen(ui, session, &chemins, &mut self.curseur),
                 Etape::Reconstruction => self
@@ -649,6 +824,13 @@ impl eframe::App for Application {
         for action in actions {
             self.executer(&ctx, action);
         }
+        if let Some(resultat) = self.dialogue_ajout.as_ref().and_then(Dialogue::resultat) {
+            self.dialogue_ajout = None;
+            if let Some(chemins) = resultat {
+                self.ajouter_fichiers(chemins);
+            }
+        }
+        self.fenetre_des_ajouts(&ctx);
         if let Some(Demande::Ouvrir(racine)) = self.import.afficher(&ctx) {
             self.onglet_initial = Some(1);
             self.ouvrir(&ctx, racine, Sortie::Etude);
@@ -656,7 +838,7 @@ impl eframe::App for Application {
         self.calculs.actualiser(&ctx);
         // Une étape de calcul terminée : états du tableau et vues relus.
         if self.chargement.is_none() && self.calculs.a_relire() {
-            if let Some(ouvert) = &self.ouvert {
+            if let Some(ouvert) = self.ouvert.as_ref().filter(|o| !o.libre) {
                 self.chargement = Some(Chargement::recalculer(&ctx, ouvert, self.sortie.clone()));
             }
             self.visualisation.relire();
@@ -669,7 +851,76 @@ impl eframe::App for Application {
         eframe::set_value(storage, CLE_DUREES, &self.calculs.durees);
         eframe::set_value(storage, CLE_RECENTS, &self.recents);
         eframe::set_value(storage, CLE_OPERATEUR, self.visualisation.operateur());
+        if let Some(libre) = &self.dernier_libre {
+            eframe::set_value(storage, CLE_LIBRE, &libre.en_json().to_string());
+        }
     }
+}
+
+impl Application {
+    /// Fenêtre « Fichiers ajoutés » de la séance choisie (ou du jeu libre).
+    fn fenetre_des_ajouts(&mut self, ctx: &egui::Context) {
+        if !self.fenetre_ajouts {
+            return;
+        }
+        let sortie = self.sortie.clone();
+        let Some((ouvert, i)) = self
+            .ouvert
+            .as_mut()
+            .zip(self.selection)
+            .filter(|(o, i)| *i < o.lignes.len())
+        else {
+            self.fenetre_ajouts = false;
+            self.message = Some("choisir une session pour lui ajouter des fichiers".to_owned());
+            return;
+        };
+        let ligne = &mut ouvert.lignes[i];
+        let piles = ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session].piles.clone();
+        let mut piles_et_ajoutees = piles;
+        if ouvert.libre {
+            piles_et_ajoutees = ligne.ajouts.piles("T2w");
+        }
+        let reponse = crate::ajouts::fenetre(
+            ctx,
+            &mut self.fenetre_ajouts,
+            &mut ligne.ajouts,
+            &piles_et_ajoutees,
+            ouvert.libre,
+        );
+        if reponse.modifiee {
+            self.ajouts_modifies(i, &sortie);
+        }
+        if reponse.ajouter_fichiers {
+            self.choisir_ajouts(ctx, false);
+        }
+        if reponse.ajouter_dossiers {
+            self.choisir_ajouts(ctx, true);
+        }
+    }
+}
+
+/// Vrai si tous les chemins sont des NIfTI que guioxide prend pour des piles : une nouvelle séance.
+fn seulement_des_piles(chemins: &[PathBuf]) -> bool {
+    !chemins.is_empty()
+        && chemins
+            .iter()
+            .all(|c| import::est_nifti(c) && guioxide_bids::deviner_role(c) == Role::Pile)
+}
+
+/// Vrai si `chemin` s'ouvre comme un jeu : dossier de `medx ulf`, ou dans un jeu BIDS.
+fn ouvrable(chemin: &std::path::Path) -> bool {
+    guioxide_profil::est_sortie_ulf(chemin) || (chemin.is_dir() && guioxide_bids::trouver_racine(chemin).is_ok())
+}
+
+/// Au dépôt d'un dossier : on l'ouvre s'il est un dossier de `medx ulf` ou la racine d'un jeu BIDS (ou d'un bucket),
+/// ou, sans séance choisie, s'il est dans un jeu BIDS (`sub-*`, `ses-*`) ; sinon (sortie d'un outil…) on l'ajoute.
+fn a_ouvrir_au_depot(chemin: &std::path::Path, seance_choisie: bool) -> bool {
+    if !chemin.is_dir() {
+        return false;
+    }
+    let racine = chemin.join("dataset_description.json").is_file() && !chemin.ends_with("derivatives")
+        || chemin.join("sourcedata/dataset_description.json").is_file();
+    guioxide_profil::est_sortie_ulf(chemin) || racine || (!seance_choisie && ouvrable(chemin))
 }
 
 /// « Sessions », puis chaque étape du profil (état, numéro et nom, pastilles de ses calculs).

@@ -234,6 +234,10 @@ impl Base {
         });
         let cle = cle_qc(etape);
         ui.strong("Validation");
+        if chemins.est_libre() {
+            ui.label(RichText::new("indisponible en jeu libre : rien n'y est écrit").color(theme::TEXTE_SECONDAIRE));
+            return;
+        }
         match v.qc.evaluation(etape) {
             Some(e) => {
                 let couleur = match e.avis {
@@ -332,6 +336,8 @@ pub struct Visualisation {
     surfaces: Surfaces,
     simulation: Simulation,
     ulf: EcranUlf,
+    /// Le prochain changement de session vient de [`Visualisation::rafraichir`] : garder le curseur.
+    garder_curseur: bool,
 }
 
 impl Visualisation {
@@ -357,6 +363,7 @@ impl Visualisation {
             surfaces: Surfaces::default(),
             simulation: Simulation::default(),
             ulf: EcranUlf::default(),
+            garder_curseur: false,
         }
     }
 
@@ -365,7 +372,7 @@ impl Visualisation {
         let cle = Some((derivees.to_path_buf(), ligne));
         if self.session != cle {
             self.session = cle;
-            self.base.curseur_place = false;
+            self.base.curseur_place &= std::mem::take(&mut self.garder_curseur);
             self.base.validation = None;
             self.donnees = None;
             self.examen = Examen::default();
@@ -379,6 +386,15 @@ impl Visualisation {
     /// Relit les fichiers de la session à la prochaine image (une étape de calcul vient d'en écrire).
     pub fn relire(&mut self) {
         self.session = None;
+    }
+
+    /// Relit les fichiers de la session (ajouts changés, autre essai choisi) sans déplacer le curseur.
+    pub fn rafraichir(&mut self) {
+        if let Some((_, ligne)) = &mut self.session {
+            // Ligne impossible : `suivre` remet les écrans à zéro à la prochaine image.
+            *ligne = usize::MAX;
+            self.garder_curseur = true;
+        }
     }
 
     /// Vrai si une lecture était en cours depuis le dernier appel ; remet l'indicateur à zéro.

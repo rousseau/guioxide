@@ -175,12 +175,44 @@ guioxide n'écrit que ses propres annotations, jamais dans les dérivées des ou
 <sortie>/derivatives/guioxide/
   dataset_description.json            GeneratedBy : guioxide et sa version
   sub-X/ses-Y/sub-X_ses-Y_desc-qc.json
+  sub-X/ses-Y/sub-X_ses-Y_desc-ajouts.json
 ```
 
 `desc-qc.json` : une entrée par étape (`examen`, `reconstruction`, `surfaces`, `simulation`), chacune
 `{"etat": "valide" | "a_revoir" | "rejete", "note": "…", "operateur": "…", "date": "<ISO 8601>",
 "outil": "<nom version>"}`, `outil` étant lu dans le `GeneratedBy` de la dérivée validée. Une étape
 absente n'est pas encore évaluée. (Décidé le 20 oct. 2026.)
+
+### Fichiers ajoutés à la main
+
+`desc-ajouts.json` liste les fichiers que l'opérateur a ajoutés à la séance pour tester un algorithme
+(une sortie d'essai, un masque fait à la main…). Rien n'est copié : la liste garde le chemin absolu.
+
+```json
+{
+  "fichiers": [
+    {"chemin": "/…/essai-s2v/sub-01_ses-01_desc-svr_T2w.nii.gz", "role": "volume",
+     "etiquette": "essai-s2v", "date": "2026-12-05T14:02:11Z"},
+    {"chemin": "/…/masque-main.nii.gz", "role": "masque", "etiquette": "main",
+     "pile": "sub-01_ses-01_run-1_T2w.nii.gz", "date": "…"}
+  ],
+  "choix": {"volume": 0}
+}
+```
+
+- `role` : `pile`, `masque`, `volume`, `mouvement`, `qualite`, `qualite_acquisition`, `segmentation`,
+  `etiquettes`, `surface:<nom>:<hemi>`, `champ:<nom>:<hemi>`, `controle_surfaces`, `run`, `a_choisir`.
+  Deviné au dépôt (d'abord par le nom du contrat, sinon par la géométrie : une image très anisotrope ou
+  de moins de 40 coupes est une pile), modifiable ensuite.
+- `etiquette` : nom de l'essai, par défaut le dossier parent (sans `anat`, `ses-*`, `sub-*`).
+- `pile` : pour un masque, la pile qu'il couvre (rattachée par le nom, sinon par la même grille).
+- `choix` : quand plusieurs fichiers ont le même rôle, l'indice de celui qu'affichent les vues.
+- Un fichier ajouté passe avant celui du contrat dans les vues et compte pour l'état d'avancement ;
+  la couche porte la mention « ajouté ». Un dossier de run (avec `status.json` ou `sequence.tsv`) est
+  ajouté comme un seul run. Le fichier est supprimé quand la liste devient vide.
+
+Un *jeu libre* (fichiers ouverts sans jeu BIDS) garde la même liste dans les préférences de guioxide,
+pas sur le disque : rien n'y est écrit, et la validation y est indisponible.
 
 ## 5 · Description des outils — `--describe` (schéma `oxide-describe/1`)
 

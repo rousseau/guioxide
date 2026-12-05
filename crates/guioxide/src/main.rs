@@ -4,10 +4,14 @@
 //! guioxide [chemin du jeu BIDS ou dossier de medx ulf] [--profil <id|fichier.toml>] [--onglet 1-9]
 //!          [--session <texte>] [--capture <fichier.png>]
 //! guioxide <pile.nii.gz>…
+//! guioxide <fichier ou dossier>…   [--ajouter <chemin>]…
 //! ```
 //!
 //! - `--calculs` : ouvre le journal des calculs ;
-//! - des fichiers NIfTI à la place du jeu : fenêtre « Nouvelle séance » ouverte avec ces piles ;
+//! - des piles NIfTI à la place du jeu : fenêtre « Nouvelle séance » ouverte avec ces piles ;
+//! - plusieurs chemins, ou un chemin hors d'un jeu BIDS (fichiers de tout type, dossier de sortie d'un outil) : jeu
+//!   libre, rien n'est copié ;
+//! - `--ajouter <chemin>` (plusieurs fois) : fichiers ajoutés à la séance ouverte (`--session`, sinon la première) ;
 //! - `--profil` : profil de population des jeux BIDS (`foetal` par défaut, ou un fichier TOML) ; un dossier de sortie de
 //!   `medx ulf` prend toujours le profil `ulf` ;
 //! - `--onglet` : ouvre directement une étape du profil (fœtal : 1 Examen … 4 Simulation ; ULF : 1 Acquisition,
@@ -16,6 +20,7 @@
 //! - `--capture` : enregistre la fenêtre en PNG une fois les données affichées, puis quitte (erreur après 5 min si
 //!   la fenêtre ne se redessine pas : écran verrouillé, fenêtre masquée).
 
+mod ajouts;
 mod app;
 mod calculs;
 mod capture;
@@ -37,6 +42,7 @@ use guioxide_profil::Profil;
 const USAGE: &str = "usage : guioxide [chemin] [--profil <id|fichier.toml>] [--onglet 1-9] [--session <texte>] \
                      [--capture <fichier.png>]
         guioxide <pile.nii.gz>…   (nouvelle séance à partir de ces piles)
+        guioxide <fichier ou dossier>…   (jeu libre)   ;   --ajouter <chemin> : ajout à la séance ouverte
         profils intégrés : foetal (défaut des jeux BIDS), ulf (dossier de sortie de medx ulf)";
 
 fn options() -> Result<app::Options, String> {
@@ -62,11 +68,10 @@ fn options() -> Result<app::Options, String> {
             Some("--session") => options.session = Some(valeur("--session")?.to_string_lossy().into_owned()),
             Some("--calculs") => options.calculs = true,
             Some("--capture") => options.capture = Some(PathBuf::from(valeur("--capture")?)),
+            Some("--ajouter") => options.ajouts.push(PathBuf::from(valeur("--ajouter")?)),
             Some("-h" | "--help") => return Err(USAGE.to_owned()),
             Some(o) if o.starts_with("--") => return Err(format!("option inconnue : {o}\n{USAGE}")),
-            _ if import::est_nifti(std::path::Path::new(&a)) => options.piles.push(PathBuf::from(a)),
-            _ if options.jeu.is_none() => options.jeu = Some(PathBuf::from(a)),
-            _ => return Err(format!("un seul jeu à la fois\n{USAGE}")),
+            _ => options.chemins.push(PathBuf::from(a)),
         }
     }
     Ok(options)

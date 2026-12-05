@@ -179,6 +179,7 @@ impl Simulation {
         let runs = self.runs.get_or_insert_with(|| {
             lister_runs(&chemins.simulations())
                 .into_iter()
+                .chain(chemins.runs_ajoutes())
                 .map(|(l, d)| Run::lire(l, d))
                 .collect()
         });

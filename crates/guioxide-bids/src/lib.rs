@@ -3,6 +3,7 @@
 //! L'état d'une étape est déduit de la présence et de la validité des fichiers du contrat de données
 //! (`docs/donnees.md`). Aucune dépendance graphique.
 //!
+mod ajouts;
 mod avancement;
 mod chemins;
 mod jeu;
@@ -11,7 +12,8 @@ mod qc;
 use std::fmt;
 use std::path::PathBuf;
 
-pub use avancement::{etat_etape, etats_session};
+pub use ajouts::{Ajout, Ajouts, PROFONDEUR, Role, deviner as deviner_role};
+pub use avancement::{etat_etape, etats_chemins, etats_session};
 pub use chemins::CheminsSession;
 pub use guioxide_data::Tableau;
 pub use jeu::{
