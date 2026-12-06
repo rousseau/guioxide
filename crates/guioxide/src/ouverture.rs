@@ -5,7 +5,7 @@ use std::sync::mpsc;
 
 use egui::{Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
-use guioxide_bids::{Avis, CheminsSession, Etape, EtatEtape, JeuBids, Qc, etats_session};
+use guioxide_bids::{Ajouts, Avis, CheminsSession, Etape, EtatEtape, JeuBids, Qc, Session, Sujet, etats_chemins};
 use guioxide_profil::Profil;
 use guioxide_view::{pastille_etat, theme};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,8 @@ pub struct JeuOuvert {
     pub lignes: Vec<Ligne>,
     /// Profil de population : âge, contrastes, barre d'étapes.
     pub profil: Profil,
+    /// Jeu libre : une séance en mémoire faite de fichiers ajoutés à la main, sans BIDS.
+    pub libre: bool,
 }
 
 /// Une session du tableau.
@@ -45,6 +47,8 @@ pub struct Ligne {
     pub etats: [EtatEtape; 4],
     /// Validation par l'opérateur (`derivatives/guioxide/…/desc-qc.json`) ; illisible → aucune.
     pub qc: Qc,
+    /// Fichiers ajoutés à la main (`derivatives/guioxide/…/desc-ajouts.json`, ou en mémoire pour un jeu libre).
+    pub ajouts: Ajouts,
 }
 
 impl JeuOuvert {
@@ -53,20 +57,91 @@ impl JeuOuvert {
         let mut lignes = Vec::new();
         for (i, sujet) in jeu.sujets.iter().enumerate() {
             for (j, session) in sujet.sessions.iter().enumerate() {
-                let qc = Qc::lire(&CheminsSession::new(&derivees, sujet, session).qc()).unwrap_or_default();
+                let chemins = CheminsSession::new(&derivees, sujet, session);
+                let qc = Qc::lire(&chemins.qc()).unwrap_or_default();
+                let ajouts = Ajouts::lire(&chemins.fichier_ajouts()).unwrap_or_default();
+                let chemins = chemins.avec_ajouts(ajouts.clone());
                 lignes.push(Ligne {
                     sujet: i,
                     session: j,
-                    etats: etats_session(&derivees, sujet, session),
+                    etats: etats_chemins(&chemins, session),
                     qc,
+                    ajouts,
                 });
             }
         }
-        JeuOuvert { jeu, lignes, profil }
+        JeuOuvert {
+            jeu,
+            lignes,
+            profil,
+            libre: false,
+        }
     }
 
-    /// `sub-X / ses-Y` (ou `sub-X` sans session).
+    /// Jeu libre : une seule séance, en mémoire, faite des fichiers `ajouts` (les piles ajoutées sont ses piles).
+    pub fn libre(ajouts: Ajouts, profil: Profil) -> JeuOuvert {
+        let contraste = profil.contrastes.first().map_or("T2w", String::as_str);
+        let sujet = Sujet {
+            id: "libre".to_owned(),
+            sessions: vec![Session {
+                id: None,
+                age: None,
+                piles: ajouts.piles(contraste),
+            }],
+        };
+        let jeu = JeuBids {
+            racine: PathBuf::new(),
+            racine_etude: PathBuf::new(),
+            nom: "jeu libre".to_owned(),
+            version_bids: None,
+            sujets: vec![sujet],
+            derivees: Vec::new(),
+            avertissements: Vec::new(),
+        };
+        let mut ouvert = JeuOuvert {
+            jeu,
+            lignes: vec![Ligne {
+                sujet: 0,
+                session: 0,
+                etats: Default::default(),
+                qc: Qc::default(),
+                ajouts,
+            }],
+            profil,
+            libre: true,
+        };
+        ouvert.relire_ligne(0, &Sortie::Etude);
+        ouvert
+    }
+
+    /// Chemins de la séance de `ligne` dans la sortie choisie, fichiers ajoutés compris.
+    pub fn chemins(&self, ligne: &Ligne, sortie: &Sortie) -> CheminsSession {
+        let sujet = &self.jeu.sujets[ligne.sujet];
+        let session = &sujet.sessions[ligne.session];
+        if self.libre {
+            CheminsSession::libre(sujet, session, ligne.ajouts.clone())
+        } else {
+            CheminsSession::new(&sortie.derivees(&self.jeu), sujet, session).avec_ajouts(ligne.ajouts.clone())
+        }
+    }
+
+    /// Recalcule les états d'une ligne (après un changement de ses ajouts) ; jeu libre : ses piles aussi.
+    pub fn relire_ligne(&mut self, i: usize, sortie: &Sortie) {
+        if self.libre {
+            let contraste = self.profil.contrastes.first().map_or("T2w", String::as_str).to_owned();
+            self.jeu.sujets[0].sessions[0].piles = self.lignes[0].ajouts.piles(&contraste);
+        }
+        let ligne = &self.lignes[i];
+        let chemins = self.chemins(ligne, sortie);
+        let etats = etats_chemins(&chemins, &self.jeu.sujets[ligne.sujet].sessions[ligne.session]);
+        self.lignes[i].etats = etats;
+    }
+
+    /// `sub-X / ses-Y` (ou `sub-X` sans session) ; « jeu libre » pour un jeu libre.
     pub fn libelle(&self, ligne: &Ligne) -> String {
+        if self.libre {
+            return "jeu libre".to_owned();
+        }
         let sujet = &self.jeu.sujets[ligne.sujet];
         match &sujet.sessions[ligne.session].id {
             Some(ses) => format!("{} / {ses}", sujet.id),
@@ -152,6 +227,13 @@ pub enum Action {
     ChoisirPiles,
     ChangerSortie(Sortie),
     OuvrirSession,
+    /// Ajouter des fichiers, ou des dossiers, à la séance choisie (ou à un jeu libre).
+    AjouterFichiers,
+    AjouterDossiers,
+    /// Fenêtre des fichiers ajoutés.
+    VoirAjouts,
+    /// Rouvrir le dernier jeu libre (préférences).
+    RouvrirLibre,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,7 +270,15 @@ impl Default for EcranOuverture {
 
 impl EcranOuverture {
     /// État vide : zone de dépôt et jeux récents.
-    pub fn vide(&self, ui: &mut Ui, recents: &[Recent], depot_survole: bool, actions: &mut Vec<Action>) {
+    /// `dernier_libre` : nombre de fichiers du dernier jeu libre, s'il y en a un à rouvrir.
+    pub fn vide(
+        &self,
+        ui: &mut Ui,
+        recents: &[Recent],
+        dernier_libre: Option<usize>,
+        depot_survole: bool,
+        actions: &mut Vec<Action>,
+    ) {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.25);
             let bordure = if depot_survole { theme::ACCENT } else { theme::BORDURE };
@@ -237,6 +327,41 @@ impl EcranOuverture {
             {
                 actions.push(Action::ChoisirPiles);
             }
+            ui.add_space(12.0);
+            let libre = egui::Frame::new()
+                .stroke((1.0, bordure))
+                .corner_radius(8.0)
+                .inner_margin(20.0)
+                .show(ui, |ui| {
+                    ui.set_width(480.0 + 24.0);
+                    ui.vertical_centered(|ui| {
+                        ui.strong("Jeu libre : fichiers de tout type");
+                        ui.label(
+                            RichText::new(
+                                "Masques, volumes, segmentations, surfaces, dossier de sortie d'un outil… sans BIDS, \
+                                 sans copie",
+                            )
+                            .color(theme::TEXTE_SECONDAIRE),
+                        );
+                    });
+                });
+            if libre
+                .response
+                .interact(Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                actions.push(Action::AjouterFichiers);
+            }
+            if let Some(n) = dernier_libre {
+                ui.add_space(6.0);
+                if ui
+                    .link(format!("Rouvrir le dernier jeu libre ({n} fichiers)"))
+                    .clicked()
+                {
+                    actions.push(Action::RouvrirLibre);
+                }
+            }
             if !recents.is_empty() {
                 ui.add_space(24.0);
                 ui.label(RichText::new("Récents").color(theme::TEXTE_SECONDAIRE));
@@ -270,7 +395,7 @@ impl EcranOuverture {
             .max_size(480.0)
             .resizable(true)
             .default_size(280.0)
-            .show(ui, |ui| self.panneau_jeu(ui, ouvert));
+            .show(ui, |ui| self.panneau_jeu(ui, ouvert, actions));
         egui::Panel::right("ouverture_sortie")
             .max_size(480.0)
             .resizable(true)
@@ -296,7 +421,7 @@ impl EcranOuverture {
         });
     }
 
-    fn panneau_jeu(&mut self, ui: &mut Ui, ouvert: &JeuOuvert) {
+    fn panneau_jeu(&mut self, ui: &mut Ui, ouvert: &JeuOuvert, actions: &mut Vec<Action>) {
         let jeu = &ouvert.jeu;
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading(&jeu.nom);
@@ -332,6 +457,23 @@ impl EcranOuverture {
                     );
                 });
             }
+            ui.add_space(8.0);
+            ui.strong(if ouvert.libre {
+                "Fichiers du jeu libre"
+            } else {
+                "Fichiers ajoutés à la séance choisie"
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Ajouter des fichiers…").clicked() {
+                    actions.push(Action::AjouterFichiers);
+                }
+                if ui.button("Ajouter un dossier…").clicked() {
+                    actions.push(Action::AjouterDossiers);
+                }
+                if ui.button("Voir la liste").clicked() {
+                    actions.push(Action::VoirAjouts);
+                }
+            });
             if !jeu.avertissements.is_empty() {
                 ui.add_space(8.0);
                 ui.strong(format!("Avertissements ({})", jeu.avertissements.len()));

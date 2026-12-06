@@ -166,6 +166,10 @@ impl Examen {
         let n = self.pile.min(session.piles.len() - 1);
         let pile = &session.piles[n];
         let (image, masque) = (base.statut(&pile.chemin), base.statut(&chemins.masque(pile)));
+        let origines = (
+            chemins.origine(&pile.chemin, "sourcedata"),
+            chemins.origine(&chemins.masque(pile), "medx-fetalbet"),
+        );
         if let Some(v) = image.pret() {
             base.placer_curseur(v, curseur);
         }
@@ -222,8 +226,8 @@ impl Examen {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.liste_piles(ui, donnees, session, &prefixe, n, source));
                 ui.add_space(8.0);
-                ligne_couche(ui, "Pile", "sourcedata", &image);
-                ligne_couche(ui, "Masque", "medx-fetalbet", &masque);
+                ligne_couche(ui, "Pile", origines.0, &image);
+                ligne_couche(ui, "Masque", origines.1, &masque);
             });
         egui::Panel::right("examen_qualite")
             .max_size(480.0)

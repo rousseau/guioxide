@@ -111,23 +111,7 @@ impl Qc {
     /// Écrit le fichier de façon atomique (fichier temporaire puis renommage), et le `dataset_description.json` de
     /// `derivatives/guioxide/` s'il manque. `racine_guioxide` : le dossier `derivatives/guioxide`.
     pub fn ecrire(&self, chemin: &Path, racine_guioxide: &Path) -> Result<(), ErreurBids> {
-        let ecrire = |c: &Path, texte: String| -> Result<(), ErreurBids> {
-            let dossier = c.parent().unwrap_or(Path::new("."));
-            std::fs::create_dir_all(dossier).map_err(|e| ErreurBids::lecture(dossier, e))?;
-            let temporaire = c.with_extension("json.tmp");
-            std::fs::write(&temporaire, texte).map_err(|e| ErreurBids::lecture(&temporaire, e))?;
-            std::fs::rename(&temporaire, c).map_err(|e| ErreurBids::lecture(c, e))
-        };
-        let description = racine_guioxide.join("dataset_description.json");
-        if !description.exists() {
-            let d = json!({
-                "Name": "guioxide : validation par l'opérateur",
-                "BIDSVersion": "1.9.0",
-                "DatasetType": "derivative",
-                "GeneratedBy": [{"Name": "guioxide", "Version": env!("CARGO_PKG_VERSION")}],
-            });
-            ecrire(&description, format!("{:#}\n", d))?;
-        }
+        assurer_description(racine_guioxide)?;
         let mut objet = serde_json::Map::new();
         for (etape, e) in &self.etapes {
             let mut v = json!({"etat": e.avis.code(), "note": e.note, "operateur": e.operateur, "date": e.date});
@@ -136,8 +120,32 @@ impl Qc {
             }
             objet.insert(etape.clone(), v);
         }
-        ecrire(chemin, format!("{:#}\n", Value::Object(objet)))
+        ecrire_atomique(chemin, format!("{:#}\n", Value::Object(objet)))
     }
+}
+
+/// Écrit `texte` dans `c` de façon atomique (fichier temporaire puis renommage), dossiers créés.
+pub(crate) fn ecrire_atomique(c: &Path, texte: String) -> Result<(), ErreurBids> {
+    let dossier = c.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dossier).map_err(|e| ErreurBids::lecture(dossier, e))?;
+    let temporaire = c.with_extension("json.tmp");
+    std::fs::write(&temporaire, texte).map_err(|e| ErreurBids::lecture(&temporaire, e))?;
+    std::fs::rename(&temporaire, c).map_err(|e| ErreurBids::lecture(c, e))
+}
+
+/// Écrit le `dataset_description.json` de `derivatives/guioxide/` s'il manque.
+pub(crate) fn assurer_description(racine_guioxide: &Path) -> Result<(), ErreurBids> {
+    let description = racine_guioxide.join("dataset_description.json");
+    if description.exists() {
+        return Ok(());
+    }
+    let d = json!({
+        "Name": "guioxide : validation par l'opérateur et fichiers ajoutés",
+        "BIDSVersion": "1.9.0",
+        "DatasetType": "derivative",
+        "GeneratedBy": [{"Name": "guioxide", "Version": env!("CARGO_PKG_VERSION")}],
+    });
+    ecrire_atomique(&description, format!("{:#}\n", d))
 }
 
 /// Date et heure UTC actuelles, ISO 8601 à la seconde.

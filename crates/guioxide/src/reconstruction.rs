@@ -163,6 +163,12 @@ impl Reconstruction {
             Some(p) => (base.statut(&p.chemin), base.statut(&chemins.masque(p))),
             None => (Statut::Absent, Statut::Absent),
         };
+        // Origine affichée de chaque couche : l'outil, ou « ajouté » pour un fichier ajouté à la main.
+        let chemin_masque = t2w.get(self.pile_masque).map(|p| chemins.masque(p)).unwrap_or_default();
+        let origine_pile = t2w
+            .get(self.pile_masque)
+            .map_or("sourcedata", |p| chemins.origine(&p.chemin, "sourcedata"));
+        let origine_svr = chemins.origine(&chemins.svr(), "medx-svr");
         let mut couches = Vec::new();
         match self.sous_etape {
             SousEtape::Masques => {
@@ -246,17 +252,22 @@ impl Reconstruction {
                     theme::titre_section(ui, "Couches");
                     match self.sous_etape {
                         SousEtape::Masques => {
-                            ligne_couche(ui, "Pile", "sourcedata", &pile);
-                            ligne_couche(ui, "Masque", "medx-fetalbet", &masque);
+                            ligne_couche(ui, "Pile", origine_pile, &pile);
+                            ligne_couche(ui, "Masque", chemins.origine(&chemin_masque, "medx-fetalbet"), &masque);
                             if masque.pret().is_some() {
                                 ui.checkbox(&mut self.superposition.visible, "Contour du masque")
                                     .on_hover_text("touche O");
                             }
                         }
-                        SousEtape::Svr => ligne_couche(ui, "Volume reconstruit", "medx-svr", &svr),
+                        SousEtape::Svr => ligne_couche(ui, "Volume reconstruit", origine_svr, &svr),
                         SousEtape::Segmentation => {
-                            ligne_couche(ui, "Volume reconstruit", "medx-svr", &svr);
-                            ligne_couche(ui, "Segmentation", "medx-bounti", &seg);
+                            ligne_couche(ui, "Volume reconstruit", origine_svr, &svr);
+                            ligne_couche(
+                                ui,
+                                "Segmentation",
+                                chemins.origine(&chemins.segmentation(), "medx-bounti"),
+                                &seg,
+                            );
                             if seg.pret().is_some() {
                                 self.superposition.ui(ui, "Segmentation");
                             }
