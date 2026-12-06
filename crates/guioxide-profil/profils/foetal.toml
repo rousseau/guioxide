@@ -8,6 +8,9 @@ description = "IRM fœtale : piles T2w, reconstruction SVR, segmentation BOUNTI-
 donnees = "bids"
 contrastes = ["T2w"]
 
+# Motifs proposés à la validation (touches 1 à 9 dans l'espace Cohorte), notés dans desc-qc.json et qc.tsv.
+motifs = ["mouvement", "repliement", "signal faible", "champ coupé", "reconstruction floue", "segmentation fausse"]
+
 [age]
 colonne = "ga_weeks"
 unite = "SA"

@@ -174,6 +174,8 @@ guioxide n'écrit que ses propres annotations, jamais dans les dérivées des ou
 ```
 <sortie>/derivatives/guioxide/
   dataset_description.json            GeneratedBy : guioxide et sa version
+  qc.tsv                              journal des avis (Examiner, Cohorte)
+  comparaisons.tsv                    notes de l'espace Comparer
   sub-X/ses-Y/sub-X_ses-Y_desc-qc.json
   sub-X/ses-Y/sub-X_ses-Y_desc-ajouts.json
   sub-X/ses-Y/essais/<AAAA-MM-JJ_HHMMSS>-<calcul>/   un essai de calcul (voir plus bas)
@@ -182,7 +184,18 @@ guioxide n'écrit que ses propres annotations, jamais dans les dérivées des ou
 `desc-qc.json` : une entrée par étape (`examen`, `reconstruction`, `surfaces`, `simulation`), chacune
 `{"etat": "valide" | "a_revoir" | "rejete", "note": "…", "operateur": "…", "date": "<ISO 8601>",
 "outil": "<nom version>"}`, `outil` étant lu dans le `GeneratedBy` de la dérivée validée. Une étape
-absente n'est pas encore évaluée. (Décidé le 20 oct. 2026.)
+absente n'est pas encore évaluée. (Décidé le 20 oct. 2026.) Depuis l'espace Cohorte, une entrée peut porter
+`"motifs": ["mouvement", "champ coupé"]`, pris dans la liste du profil ; un fichier sans motifs reste valable.
+
+Chaque avis enregistré (Examiner ou Cohorte) ajoute aussi une ligne au journal `derivatives/guioxide/qc.tsv` :
+
+```
+date	seance	etape	etat	motifs	note	operateur	outil	graine
+2026-12-06T11:50:37Z	sub-01_ses-01	reconstruction	rejete	mouvement,champ coupé		FR	medx 0.1.0	
+```
+
+`motifs` séparés par des virgules ; `graine` : celle de l'ordre de revue tiré au hasard dans Cohorte, sinon vide.
+Le `desc-qc.json` garde le dernier avis ; le journal garde tous les avis, dans l'ordre.
 
 ### Fichiers ajoutés à la main
 

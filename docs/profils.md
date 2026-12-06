@@ -6,6 +6,7 @@ Un profil dit ce que la population change à l'interface, sans code propre à ch
   (`donnees = "sortie-medx-ulf"`) ;
 - **l'âge** : colonne lue dans `sub-*_sessions.tsv` ou `participants.tsv`, unité, décimales, en-tête de colonne ;
 - **les contrastes** attendus (le premier est celui de la chaîne) ;
+- **les motifs** proposés quand une étape est « à revoir » ou « rejetée » (espace Cohorte) ;
 - **la barre d'étapes** : ordre, nom, outil de chaque étape, et la *vue* (l'écran) qui la montre.
 
 Le crate `guioxide-profil` (sans egui) lit et valide les profils ; les profils intégrés sont dans
@@ -44,6 +45,7 @@ nom = "Adulte"
 description = "IRM adulte T1w"
 donnees = "bids"                  # ou "sortie-medx-ulf"
 contrastes = ["T1w"]
+motifs = ["mouvement", "repliement", "champ coupé"]   # facultatif, 9 au plus, sans virgule
 
 [age]                             # facultatif
 colonne = "age"
