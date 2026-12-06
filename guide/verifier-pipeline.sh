@@ -30,3 +30,5 @@ for f in masque_simax.nii.gz volume.nii.gz mouvement.tsv segmentation.nii.gz sur
   etude/derivatives/gyroxide/sub-fant01/ses-01/anat/run-court/status.json; do
   if [ -s "$DOSSIER/$f" ]; then echo "  ok      $f"; else echo "  ABSENT  $f"; exit 1; fi
 done
+STATUT="$DOSSIER/etude/derivatives/gyroxide/sub-fant01/ses-01/anat/run-court/status.json"
+if grep -q '"state": *"done"' "$STATUT"; then echo "  ok      simulation terminée"; else echo "  ÉCHEC   simulation : $(cat "$STATUT")"; exit 1; fi

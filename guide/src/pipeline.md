@@ -46,7 +46,8 @@ done
 ```
 
 **Ce qu'on obtient.** Trois masques `masque_*.nii.gz`, de la taille de leur pile. La première fois, les poids du
-réseau (121 Mo) sont téléchargés dans `~/.cache/medoxide/`.
+réseau (121 Mo) sont téléchargés dans `~/.cache/medoxide/`. Temps : environ 40 s pour les trois piles sur une station
+de calcul.
 
 **Vérifier.** Ouvrez une pile et son masque dans guioxide (voir la fin de la page) : le contour doit suivre le
 cerveau sur toutes les coupes, sans déborder sur le liquide amniotique ni couper le cervelet.
@@ -75,7 +76,8 @@ medx svr recon \
 ```
 
 **Ce qu'on obtient.** Le volume `volume.nii.gz` (voxels de 0,8 mm), le mouvement estimé de chaque coupe
-(`mouvement.tsv`) et un score de qualité par coupe (`qualite_coupes.tsv`).
+(`mouvement.tsv`) et un score de qualité par coupe (`qualite_coupes.tsv`). Temps : environ 9 min sur le processeur
+d'une station de calcul.
 
 **Options utiles.**
 - `--resolution-mm 0.5` : voxels plus fins (plus long ; nécessaire pour `medx multibounti`).
@@ -107,6 +109,7 @@ medx bounti \
 
 **Ce qu'on obtient.** `segmentation.nii.gz` (une étiquette par voxel), la table des étiquettes
 `segmentation.tsv` écrite à côté, et le masque du cerveau. Les poids du réseau sont téléchargés au premier usage.
+Temps : environ 2 min 30.
 
 **Options utiles.** `--device cpu` si la mémoire du GPU ne suffit pas. Pour 43 étiquettes plus fines, `medx
 multibounti` sur un volume reconstruit à 0,5 mm (voir la page de [medx](outils/medx.md)).
@@ -131,7 +134,7 @@ surfx run "$TRAVAIL/segmentation.nii.gz" -o "$TRAVAIL/surfaces"
 
 **Ce qu'on obtient.** Pour chaque hémisphère (`hemi-L`, `hemi-R`) : `surfaces_hemi-L_white.surf.gii`,
 `surfaces_hemi-L_pial.surf.gii`, des champs par sommet (`.shape.gii` : épaisseur, courbure, profondeur, masque du
-cortex) et un rapport de contrôle.
+cortex) et un rapport de contrôle. Temps : environ 1 min 30.
 
 **Options utiles.** `--hemi L` pour un seul hémisphère ; `--labels multibounti43` pour une segmentation de
 `medx multibounti`.
@@ -166,7 +169,8 @@ gyroxide mesh  "${SEANCE[@]}" --hemi L
 ```
 
 **Ce qu'on obtient.** Les résultats de chaque outil dans `etude/derivatives/<outil>/sub-fant01/ses-01/anat/`, et le
-maillage `etude/derivatives/gyroxide/sub-fant01/ses-01/anat/sub-fant01_ses-01_hemi-L_desc-tetgen_tet.vtu`.
+maillage `etude/derivatives/gyroxide/sub-fant01/ses-01/anat/sub-fant01_ses-01_hemi-L_desc-tetgen_tet.vtu`. Temps :
+environ 13 min pour tout le bloc, dont 9 min de reconstruction.
 
 **Vérifier.** gyroxide affiche le nombre de nœuds et de tétraèdres ; le fichier `.vtu` s'ouvre aussi dans ParaView.
 
@@ -175,12 +179,13 @@ maillage `etude/derivatives/gyroxide/sub-fant01/ses-01/anat/sub-fant01_ses-01_he
 ## 6. Simulation courte du plissement
 
 **À quoi ça sert.** `gyroxide run` fait croître le cortex plus vite que la substance blanche : l'hémisphère se plisse.
-Ici, une simulation courte (200 pas) pour vérifier que tout marche.
+Ici, une simulation courte (200 pas, environ 2 min 30 sur le processeur d'une station de calcul) pour vérifier que
+tout marche.
 
 <!-- verifie -->
 ```bash
 gyroxide run "${SEANCE[@]}" --hemi L --label court --steps 200 \
-  --growth-field cortex --no-midplane
+  --growth-field cortex --no-midplane --backend ndarray
 ```
 
 **Ce qu'on obtient.** Un dossier `etude/derivatives/gyroxide/sub-fant01/ses-01/anat/run-court/` : paramètres
@@ -189,7 +194,9 @@ gyroxide run "${SEANCE[@]}" --hemi L --label court --steps 200 \
 **Options utiles.**
 - `--steps N` : durée de la simulation (sans elle, jusqu'à la fin prévue par le préréglage : beaucoup plus long).
 - `--surface-every N` : une surface tous les N pas, pour voir le plissement se former.
-- `--backend ndarray` : calcul sur le processeur en double précision (référence, lent) ; par défaut, le GPU.
+- `--backend ndarray` : calcul sur le processeur en double précision. C'est le réglage conseillé pour un hémisphère
+  réel aujourd'hui : en simple précision sur GPU (le défaut, `auto`), la simulation peut diverger sur les tétraèdres
+  très petits d'un maillage de séance.
 
 **Vérifier.** Dans guioxide, l'espace Simuler montre la suite des surfaces.
 
