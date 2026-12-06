@@ -78,6 +78,14 @@ impl Vue {
     }
 
     /// Étape de la chaîne BIDS que la vue montre (état lu dans les dérivées, calculs, validation) ; `None` hors BIDS.
+    /// Espace de travail où la vue s'affiche : la simulation a le sien, le reste est dans Examiner.
+    pub fn espace(self) -> Espace {
+        match self {
+            Vue::Simulation => Espace::Simuler,
+            _ => Espace::Examiner,
+        }
+    }
+
     pub fn etape_bids(self) -> Option<Etape> {
         match self {
             Vue::Examen => Some(Etape::Examen),
@@ -113,6 +121,32 @@ fn un() -> usize {
 
 fn abrege() -> String {
     "Âge".to_owned()
+}
+
+/// Espace de travail : ce qu'on fait des résultats d'une séance (décision du 27 novembre 2026).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Espace {
+    /// Une séance, étape par étape : la barre d'étapes du profil (sans la simulation).
+    Examiner,
+    /// 2 à 4 résultats d'une même étape côte à côte.
+    Comparer,
+    /// Revue des séances d'une étude, l'une après l'autre.
+    Cohorte,
+    /// Simulation du plissement (profils qui en ont une).
+    Simuler,
+}
+
+impl Espace {
+    pub const TOUS: [Espace; 4] = [Espace::Examiner, Espace::Comparer, Espace::Cohorte, Espace::Simuler];
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Espace::Examiner => "Examiner",
+            Espace::Comparer => "Comparer",
+            Espace::Cohorte => "Cohorte",
+            Espace::Simuler => "Simuler",
+        }
+    }
 }
 
 /// Une étape de la barre d'étapes.
@@ -270,6 +304,19 @@ impl Profil {
     }
 
     /// Première vue de la barre d'étapes.
+    /// Espaces de travail du profil : Simuler seulement s'il a une étape de simulation.
+    pub fn espaces(&self) -> Vec<Espace> {
+        Espace::TOUS
+            .into_iter()
+            .filter(|e| *e != Espace::Simuler || self.etapes.iter().any(|x| x.vue.espace() == Espace::Simuler))
+            .collect()
+    }
+
+    /// Étapes montrées dans `espace`, avec leur numéro (celui de la touche et de `--onglet`).
+    pub fn etapes_de(&self, espace: Espace) -> impl Iterator<Item = (u8, &EtapeProfil)> {
+        (1u8..).zip(&self.etapes).filter(move |(_, e)| e.vue.espace() == espace)
+    }
+
     pub fn premiere_vue(&self) -> Vue {
         self.etapes[0].vue
     }
@@ -298,6 +345,20 @@ pub fn ids_integres() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn espaces_des_profils() {
+        let f = Profil::foetal();
+        assert_eq!(f.espaces(), Espace::TOUS.to_vec());
+        let examiner: Vec<u8> = f.etapes_de(Espace::Examiner).map(|(n, _)| n).collect();
+        assert_eq!(examiner, [1, 2, 3]);
+        let simuler: Vec<Vue> = f.etapes_de(Espace::Simuler).map(|(_, e)| e.vue).collect();
+        assert_eq!(simuler, [Vue::Simulation]);
+        // Sans étape de simulation : pas d'espace Simuler.
+        let u = Profil::ulf();
+        assert_eq!(u.espaces(), [Espace::Examiner, Espace::Comparer, Espace::Cohorte]);
+        assert_eq!(u.etapes_de(Espace::Examiner).count(), u.etapes.len());
+    }
 
     #[test]
     fn les_profils_integres_sont_valides() {

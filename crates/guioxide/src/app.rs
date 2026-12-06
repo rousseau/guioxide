@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use egui::{Align, FontFamily, FontId, Key, KeyboardShortcut, Layout, Modifiers, RichText, Ui};
 use guioxide_bids::{Ajouts, Essai, Etape, EtatEtape, Role, Statut, dossier_essais, maintenant_iso};
 use guioxide_geom::PointMonde;
-use guioxide_profil::{Profil, SortieUlf, Vue};
+use guioxide_profil::{Espace, Profil, SortieUlf, Vue};
 use guioxide_view::{pastille_etat, polices, theme};
 
 use crate::calculs::{self as calc, Calculs, Contexte};
@@ -40,6 +40,8 @@ pub enum Onglet {
 }
 
 pub struct Application {
+    /// Dernier onglet d'Examiner, pour y revenir depuis un autre espace.
+    retour_examiner: Onglet,
     ouvert: Option<JeuOuvert>,
     /// Dossier de sortie de `medx ulf` ouvert (profil ULF), à la place d'un jeu BIDS.
     ulf: Option<SortieUlf>,
@@ -137,6 +139,7 @@ impl Application {
             sortie: Sortie::Etude,
             selection: None,
             onglet: Onglet::Ouverture,
+            retour_examiner: Onglet::Ouverture,
             ecran_ouverture: EcranOuverture::default(),
             recents,
             curseur: PointMonde::default(),
@@ -471,6 +474,13 @@ impl Application {
                 .add_filter("PNG", &["png"]);
             self.dialogue = Some((Dialogue::enregistrer(ctx, fenetre), Choix::Capture));
         }
+        // Cmd/Ctrl + 1…4 : espaces de travail, dans l'ordre de l'en-tête (avant les chiffres seuls, qui changent d'étape).
+        let chiffres = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+        for (espace, touche) in self.profil.espaces().into_iter().zip(chiffres) {
+            if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, touche))) {
+                self.aller_espace(espace);
+            }
+        }
         if ctx.memory(|m| m.focused().is_some()) {
             return; // un champ de saisie a le focus : les chiffres lui reviennent
         }
@@ -494,9 +504,65 @@ impl Application {
         }
     }
 
+    /// Espace de travail de l'onglet affiché.
+    fn espace(&self) -> Espace {
+        match self.onglet {
+            Onglet::Ouverture => Espace::Examiner,
+            Onglet::Vue(vue) => vue.espace(),
+        }
+    }
+
+    /// Passe à un espace : la séance et le curseur restent ; Examiner revient à son dernier onglet.
+    fn aller_espace(&mut self, espace: Espace) {
+        if espace == self.espace() || !espace_pret(espace) {
+            return;
+        }
+        match espace {
+            Espace::Examiner => self.onglet = self.retour_examiner,
+            Espace::Simuler => {
+                if let Some((_, e)) = self.profil.etapes_de(Espace::Simuler).next() {
+                    self.onglet = Onglet::Vue(e.vue);
+                }
+            }
+            Espace::Comparer | Espace::Cohorte => {}
+        }
+    }
+
+    /// Les espaces du profil, en tête de fenêtre (Comparer et Cohorte arrivent dans les versions suivantes).
+    fn choix_espace(&mut self, ui: &mut Ui) {
+        let courant = self.espace();
+        let espaces = self.profil.espaces();
+        for (n, espace) in (1..).zip(espaces) {
+            let raccourci = ui
+                .ctx()
+                .format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, chiffre(n)));
+            let texte = RichText::new(espace.nom()).strong();
+            let texte = if espace == courant {
+                texte.color(theme::ACCENT)
+            } else {
+                texte
+            };
+            let aide = match espace {
+                Espace::Examiner => "une séance, étape par étape",
+                Espace::Comparer => "2 à 4 résultats d'une même étape côte à côte · prochaine version",
+                Espace::Cohorte => "revue des séances d'une étude, l'une après l'autre · prochaine version",
+                Espace::Simuler => "simulation du plissement",
+            };
+            let reponse = ui
+                .add_enabled(espace_pret(espace), egui::Button::selectable(espace == courant, texte))
+                .on_hover_text(format!("{aide} · {raccourci}"))
+                .on_disabled_hover_text(aide);
+            if reponse.clicked() {
+                self.aller_espace(espace);
+            }
+        }
+    }
+
     fn en_tete(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("guioxide").font(FontId::new(16.0, FontFamily::Name(polices::SEMI_GRAS.into()))));
+            ui.separator();
+            self.choix_espace(ui);
             ui.separator();
             match (&self.ouvert, &self.ulf) {
                 (_, Some(ulf)) => {
@@ -517,13 +583,14 @@ impl Application {
                         .filter(|_| !ouvert.libre)
                     {
                         ui.label(RichText::new("/").color(theme::TEXTE_SECONDAIRE));
-                        ui.strong(ouvert.libelle(ligne));
+                        let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
+                        let contrastes = session.contrastes().into_iter().collect::<Vec<_>>().join(" ");
+                        // Contrastes au survol : la place de l'en-tête va aux espaces et aux commandes.
+                        ui.strong(ouvert.libelle(ligne))
+                            .on_hover_text(format!("contrastes : {contrastes}"));
                         if let Some(age) = ouvert.age_ecrit(ligne) {
                             ui.label(RichText::new(age).color(theme::TERMINE));
                         }
-                        let session = &ouvert.jeu.sujets[ligne.sujet].sessions[ligne.session];
-                        let contrastes = session.contrastes().into_iter().collect::<Vec<_>>().join(" ");
-                        ui.label(RichText::new(format!("Contrastes : {contrastes}")).color(theme::TEXTE_SECONDAIRE));
                     }
                 }
                 (None, None) => {
@@ -545,26 +612,17 @@ impl Application {
                     self.import.ouvrir();
                 }
                 // Affichés seulement s'il y a des essais : l'en-tête d'une séance sans essai ne change pas.
-                if let Some(ligne) = self.ligne_choisie().filter(|l| !l.essais.is_empty()) {
-                    let n = ligne.essais.len();
-                    let action = essais::selecteur(ui, &ligne.essais, self.essai_affiche.as_deref());
-                    if ui
-                        .button(format!("Essais ({n})"))
-                        .on_hover_text("étiquettes, journaux, promotion en résultat de l'étude, suppression")
-                        .clicked()
-                    {
-                        self.fenetre_essais.ouverte = !self.fenetre_essais.ouverte;
-                    }
-                    if let Some(a) = action {
-                        self.action_essai(ui.ctx(), a);
-                    }
+                if let Some(ligne) = self.ligne_choisie().filter(|l| !l.essais.is_empty())
+                    && let Some(a) = essais::selecteur(ui, &ligne.essais, self.essai_affiche.as_deref())
+                {
+                    self.action_essai(ui.ctx(), a);
                 }
                 // Affiché seulement s'il y a des fichiers ajoutés : l'en-tête d'une séance sans ajout ne change pas.
                 let n_ajouts = self.ligne_choisie().map_or(0, |l| l.ajouts.fichiers.len());
                 if n_ajouts > 0
                     && ui
-                        .button(format!("Fichiers ajoutés ({n_ajouts})"))
-                        .on_hover_text("rôles, essai affiché, étiquettes, retrait")
+                        .button(format!("Ajouts ({n_ajouts})"))
+                        .on_hover_text("fichiers ajoutés à la main : rôles, fichier affiché, étiquettes, retrait")
                         .clicked()
                 {
                     self.fenetre_ajouts = !self.fenetre_ajouts;
@@ -587,6 +645,7 @@ impl Application {
     /// Barre d'étapes : sessions, puis les étapes du profil avec leurs calculs (état, avancement, menu pour les
     /// lancer) ; à droite, réglages et « Lancer la suite » (ou « Arrêter »).
     fn barre_etapes(&mut self, ui: &mut Ui) {
+        let espace = self.espace();
         let etats: Vec<EtatEtape> = self
             .profil
             .etapes
@@ -634,6 +693,7 @@ impl Application {
                                 &mut self.calculs,
                                 ui,
                                 &self.profil,
+                                espace,
                                 &etats,
                                 contexte.as_ref(),
                             )
@@ -824,6 +884,9 @@ impl eframe::App for Application {
         self.suivre_chargement();
         self.suivre_dialogue(&ctx);
         self.raccourcis(&ctx);
+        if self.espace() == Espace::Examiner {
+            self.retour_examiner = self.onglet;
+        }
         egui::Panel::top("en_tete").show(ui, |ui| {
             ui.add_space(4.0);
             self.en_tete(ui);
@@ -926,6 +989,7 @@ impl Application {
 
     fn action_essai(&mut self, ctx: &egui::Context, action: essais::Action) {
         match action {
+            essais::Action::Gerer => self.fenetre_essais.ouverte = true,
             essais::Action::Afficher(dossier) => {
                 self.essai_affiche = dossier;
                 self.visualisation.rafraichir();
@@ -1035,6 +1099,20 @@ impl Application {
     }
 }
 
+/// Vrai pour un espace déjà disponible (Comparer et Cohorte viennent ensuite).
+fn espace_pret(espace: Espace) -> bool {
+    matches!(espace, Espace::Examiner | Espace::Simuler)
+}
+
+fn chiffre(n: u8) -> Key {
+    match n {
+        1 => Key::Num1,
+        2 => Key::Num2,
+        3 => Key::Num3,
+        _ => Key::Num4,
+    }
+}
+
 /// Vrai si tous les chemins sont des NIfTI que guioxide prend pour des piles : une nouvelle séance.
 fn seulement_des_piles(chemins: &[PathBuf]) -> bool {
     !chemins.is_empty()
@@ -1060,17 +1138,22 @@ fn a_ouvrir_au_depot(chemin: &std::path::Path, seance_choisie: bool) -> bool {
 }
 
 /// « Sessions », puis chaque étape du profil (état, numéro et nom, pastilles de ses calculs).
+#[allow(clippy::too_many_arguments)]
 fn etapes(
     onglet: &mut Onglet,
     calculs: &mut Calculs,
     ui: &mut Ui,
     profil: &Profil,
+    espace: Espace,
     etats: &[EtatEtape],
     contexte: Option<&Contexte>,
 ) {
     ui.selectable_value(onglet, Onglet::Ouverture, "Sessions")
         .on_hover_text("jeu ouvert, choix de la session et de la sortie");
-    for ((n, etape), etat) in (1..).zip(&profil.etapes).zip(etats) {
+    for (n, etape) in profil.etapes_de(espace) {
+        let Some(etat) = etats.get(usize::from(n) - 1) else {
+            continue;
+        };
         ui.label(RichText::new("›").color(theme::TEXTE_SECONDAIRE));
         let actif = *onglet == Onglet::Vue(etape.vue);
         egui::Frame::new()

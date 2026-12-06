@@ -8,11 +8,25 @@ La barre d'étapes, l'âge de l'en-tête et du tableau des sessions viennent du 
 ([profils.md](profils.md)). Les onglets 1 à 4 décrits ici sont ceux du profil fœtal ; le profil ULF a ses
 propres écrans (1 Acquisition, 2 Super-résolution).
 
+## Espaces de travail
+
+Quatre espaces en tête de fenêtre (décision du 27 novembre 2026), avec `Ctrl/Cmd + 1…4` dans l'ordre affiché.
+La séance choisie, le curseur et l'essai affiché restent les mêmes d'un espace à l'autre.
+
+- **Examiner** : une séance étape par étape, la barre d'étapes du profil sans la simulation (onglets 1 à 3 du
+  profil fœtal). On y revient au dernier onglet quitté.
+- **Simuler** : l'étape de simulation, avec ses calculs (maillage, simulation). Présent seulement si le profil a
+  une étape de simulation (pas pour l'ULF).
+- **Comparer** (prochaine version) : 2 à 4 résultats d'une même étape côte à côte, en aveugle si on veut.
+- **Cohorte** (prochaine version) : revue des séances d'une étude, l'une après l'autre, au clavier.
+
+Les numéros d'étape ne changent pas : la touche `4` et `--onglet 4` ouvrent la simulation, donc l'espace Simuler.
+
 ## Gabarit commun aux onglets 1 à 4
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ guioxide  [jeu] / sub-X / ses-Y  [AG SA]   Contrastes: T2w +  │ Sortie │ Ouvrir │
+│ guioxide │Examiner│Comparer│Cohorte│Simuler│ [jeu] / sub-X / ses-Y [AG] │ Sortie │ … │ Ouvrir │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ Sessions › 1 Examen ✓masques ○contrôle › 2 Reconstruction ▶SVR 45 % … │ Réglages │ Lancer la suite │
 ├───────────────┬──────────────────────────────────────────┬───────────────────┤
@@ -24,8 +38,8 @@ propres écrans (1 Acquisition, 2 Super-résolution).
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **En-tête** : fil d'Ariane (jeu, sujet, session), âge gestationnel, sélecteur de contraste,
-  pastille « Sortie : étude / test » (rappel permanent du répertoire de sortie ; clic → écran
+- **En-tête** : espaces de travail (voir plus bas), fil d'Ariane (jeu, sujet, session ; contrastes au survol),
+  âge gestationnel, pastille « Sortie : étude / test » (rappel permanent du répertoire de sortie ; clic → écran
   d'ouverture), bouton « Ouvrir un jeu BIDS ».
 - **Barre d'étapes** (à la place des onglets et des anciennes fenêtres « Calculs » et « Suivi », voir
   [conception-visualiseur.md](conception-visualiseur.md)) : « Sessions », puis une étape par écran, avec l'état déduit
@@ -72,7 +86,8 @@ sans toucher aux résultats de l'étude.
 - Les entrées sont celles qu'on voit : pour partir d'un autre essai ou d'un fichier ajouté, l'afficher
   d'abord.
 - À la fin, un essai réussi est affiché ; en échec, son journal est dans la fenêtre « Essais ».
-- En-tête (quand la séance a des essais) : sélecteur « Affiché : étude / essai … » et bouton « Essais (n) ».
+- En-tête (quand la séance a des essais) : sélecteur « Affiché : étude / Essai <date> », dont la liste se termine
+  par « Gérer les essais (n)… ».
   Changer d'essai garde le curseur ; les couches de l'essai portent la mention « essai », le reste vient
   de l'étude, et la barre de pied nomme l'essai affiché.
 - Fenêtre « Essais » : date, calcul, statut, étiquette modifiable, commande et version, journal dépliable,
@@ -90,7 +105,7 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   - tout le reste (fichiers de tout type, dossier d'essai) : ajouté à la séance choisie, ou, si rien
     n'est ouvert, un **jeu libre** en mémoire.
 - Un dossier est parcouru sur 4 niveaux ; un dossier de run de gyroxide compte pour un seul run.
-- Fenêtre « Fichiers ajoutés » (bouton « Fichiers ajoutés (n) » de l'en-tête, ou « Voir la liste ») :
+- Fenêtre « Fichiers ajoutés » (bouton « Ajouts (n) » de l'en-tête, ou « Voir la liste ») :
   une ligne par fichier avec son rôle (deviné, modifiable), la pile d'un masque, une étiquette d'essai
   et « Retirer ». Quand plusieurs fichiers ont le même rôle, un bouton radio choisit celui qu'affichent
   les vues ; les autres restent dans la liste.
@@ -166,6 +181,7 @@ Les mêmes dans toutes les vues de coupe ; le bouton `?` de chaque vue (en haut 
 | `C` | superposition pleine ou en contour |
 | Glisser en 3D | rotation ; Maj + glisser : translation |
 | `1`…`4` | changer d'étape |
+| `Ctrl/Cmd + 1`…`4` | changer d'espace de travail |
 | `Ctrl/Cmd + O` | ouvrir un jeu BIDS |
 
 Annotations aux coins de chaque vue : plan en haut à gauche ; valeur sous la souris (et étiquette) et numéro de coupe

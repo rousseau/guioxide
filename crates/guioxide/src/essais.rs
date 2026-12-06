@@ -16,6 +16,8 @@ pub enum Action {
     Etiquette(PathBuf, String),
     Promouvoir(PathBuf),
     Supprimer(PathBuf),
+    /// Ouvrir la fenêtre « Essais ».
+    Gerer,
 }
 
 /// Sélecteur de l'en-tête : « étude », puis les essais réussis. Rend le choix s'il a changé.
@@ -23,13 +25,14 @@ pub fn selecteur(ui: &mut egui::Ui, essais: &[Essai], affiche: Option<&Path>) ->
     let courant = essais
         .iter()
         .find(|e| Some(e.dossier.as_path()) == affiche && e.statut == Statut::Reussi);
+    // Court : l'en-tête est étroit ; le libellé complet est dans la liste et au survol.
     let texte = courant.map_or("Affiché : étude".to_owned(), |e| {
-        format!("Affiché : essai {}", e.libelle())
+        format!("Essai {}", e.date.get(5..16).unwrap_or(&e.date))
     });
     let mut choix = None;
     egui::ComboBox::from_id_salt("essai_affiche")
         .selected_text(texte)
-        .width(260.0)
+        .width(150.0)
         .show_ui(ui, |ui| {
             if ui.selectable_label(courant.is_none(), "étude").clicked() && courant.is_some() {
                 choix = Some(Action::Afficher(None));
@@ -44,6 +47,13 @@ pub fn selecteur(ui: &mut egui::Ui, essais: &[Essai], affiche: Option<&Path>) ->
                 {
                     choix = Some(Action::Afficher(Some(e.dossier.clone())));
                 }
+            }
+            ui.separator();
+            if ui
+                .selectable_label(false, format!("Gérer les essais ({})…", essais.len()))
+                .clicked()
+            {
+                choix = Some(Action::Gerer);
             }
         })
         .response
