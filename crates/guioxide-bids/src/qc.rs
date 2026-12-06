@@ -53,6 +53,8 @@ pub struct Evaluation {
     pub date: String,
     /// Outil et version de la dérivée évaluée (`GeneratedBy`), si connus.
     pub outil: Option<String>,
+    /// Motifs cochés (liste du profil), surtout pour « à revoir » et « rejeté ».
+    pub motifs: Vec<String>,
 }
 
 /// Évaluations d'une session, par étape ; une étape absente n'est pas encore évaluée.
@@ -94,6 +96,10 @@ impl Qc {
             let avis = Avis::depuis_code(&texte_de("etat"))
                 .ok_or_else(|| format(format!("{etape} : état « {} » inconnu", texte_de("etat"))))?;
             let outil = e["outil"].as_str().map(str::to_owned);
+            let motifs = e["motifs"]
+                .as_array()
+                .map(|m| m.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
             etapes.insert(
                 etape.clone(),
                 Evaluation {
@@ -102,6 +108,7 @@ impl Qc {
                     operateur: texte_de("operateur"),
                     date: texte_de("date"),
                     outil,
+                    motifs,
                 },
             );
         }
@@ -118,10 +125,60 @@ impl Qc {
             if let Some(o) = &e.outil {
                 v["outil"] = json!(o);
             }
+            if !e.motifs.is_empty() {
+                v["motifs"] = json!(e.motifs);
+            }
             objet.insert(etape.clone(), v);
         }
         ecrire_atomique(chemin, format!("{:#}\n", Value::Object(objet)))
     }
+}
+
+/// Journal de toutes les évaluations de l'étude : `derivatives/guioxide/qc.tsv`.
+pub fn fichier_qc_tsv(racine_guioxide: &Path) -> std::path::PathBuf {
+    racine_guioxide.join("qc.tsv")
+}
+
+const ENTETE_QC: &str = "date\tseance\tetape\tetat\tmotifs\tnote\toperateur\toutil\tgraine";
+
+/// Ajoute une évaluation au journal `qc.tsv` (en-tête écrit à la création). `graine` : celle de l'ordre de revue
+/// tiré au hasard dans l'espace Cohorte, s'il y en a un.
+pub fn journaliser(
+    chemin: &Path,
+    seance: &str,
+    etape: &str,
+    e: &Evaluation,
+    graine: Option<u64>,
+) -> Result<(), ErreurBids> {
+    use std::io::Write;
+    if let Some(d) = chemin.parent() {
+        std::fs::create_dir_all(d).map_err(|err| ErreurBids::lecture(d, err))?;
+        assurer_description(d)?;
+    }
+    let propre = |t: &str| t.replace(['\t', '\n', '\r'], " ");
+    let mut texte = String::new();
+    if !chemin.exists() {
+        texte.push_str(ENTETE_QC);
+        texte.push('\n');
+    }
+    texte.push_str(&format!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        e.date,
+        propre(seance),
+        propre(etape),
+        e.avis.code(),
+        propre(&e.motifs.join(",")),
+        propre(&e.note),
+        propre(&e.operateur),
+        propre(e.outil.as_deref().unwrap_or("")),
+        graine.map(|g| g.to_string()).unwrap_or_default(),
+    ));
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(chemin)
+        .and_then(|mut f| f.write_all(texte.as_bytes()))
+        .map_err(|err| ErreurBids::lecture(chemin, err))
 }
 
 /// Écrit `texte` dans `c` de façon atomique (fichier temporaire puis renommage), dossiers créés.
@@ -205,6 +262,7 @@ mod tests {
                 operateur: "FR".into(),
                 date: "2026-10-20T10:12:00Z".into(),
                 outil: Some("medx 0.1.0".into()),
+                motifs: vec!["mouvement".into(), "champ coupé".into()],
             },
         );
         qc.ecrire(&chemin, &racine).unwrap();
@@ -221,6 +279,39 @@ mod tests {
         );
         assert_eq!(qc.evaluation(Etape::Examen).map(|e| e.avis), Some(Avis::ARevoir));
         assert_eq!(qc.evaluation(Etape::Surfaces), None);
+
+        // Journal : en-tête une fois, une ligne par évaluation.
+        let tsv = fichier_qc_tsv(&racine);
+        let e = qc.evaluation(Etape::Examen).unwrap();
+        journaliser(&tsv, "sub-01_ses-01", "examen", e, Some(42)).unwrap();
+        journaliser(&tsv, "sub-01_ses-01", "examen", e, None).unwrap();
+        let lignes: Vec<String> = std::fs::read_to_string(&tsv)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lignes.len(), 3);
+        assert_eq!(lignes[0], ENTETE_QC);
+        assert_eq!(
+            lignes[1],
+            "2026-10-20T10:12:00Z\tsub-01_ses-01\texamen\ta_revoir\tmouvement,champ coupé\tpile coronale 2 bouge\tFR\tmedx 0.1.0\t42"
+        );
+        assert!(lignes[2].ends_with("\tmedx 0.1.0\t"));
+
+        // Ancien fichier sans motifs : lu avec une liste vide.
+        std::fs::write(
+            &chemin,
+            r#"{"examen": {"etat": "valide", "note": "", "operateur": "FR", "date": "x"}}"#,
+        )
+        .unwrap();
+        assert!(
+            Qc::lire(&chemin)
+                .unwrap()
+                .evaluation(Etape::Examen)
+                .unwrap()
+                .motifs
+                .is_empty()
+        );
 
         std::fs::write(&chemin, r#"{"examen": {"etat": "peut-etre"}}"#).unwrap();
         assert!(Qc::lire(&chemin).unwrap_err().to_string().contains("peut-etre"));

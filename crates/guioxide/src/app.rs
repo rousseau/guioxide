@@ -39,6 +39,8 @@ pub enum Onglet {
     Vue(Vue),
     /// Espace Comparer, sur la séance choisie.
     Comparer,
+    /// Espace Cohorte : revue d'une étape, séance après séance.
+    Cohorte,
 }
 
 pub struct Application {
@@ -63,6 +65,7 @@ pub struct Application {
     /// Curseur partagé par toutes les vues (monde, RAS, mm).
     curseur: PointMonde,
     visualisation: Visualisation,
+    cohorte: crate::cohorte::Cohorte,
     /// Contexte wgpu d'eframe, pour la vue 3D.
     rendu: Option<egui_wgpu::RenderState>,
     /// Options de la ligne de commande appliquées à l'ouverture du jeu (`--onglet` : numéro d'étape, `--session`).
@@ -146,6 +149,7 @@ impl Application {
             recents,
             curseur: PointMonde::default(),
             visualisation: Visualisation::new(&cc.egui_ctx),
+            cohorte: crate::cohorte::Cohorte::default(),
             rendu: cc.wgpu_render_state.clone(),
             onglet_initial: onglet,
             session_initiale: session,
@@ -359,6 +363,7 @@ impl Application {
             Ok(ouvert) => {
                 let meme_jeu = self.ouvert.as_ref().is_some_and(|o| o.jeu.racine == ouvert.jeu.racine);
                 if !meme_jeu {
+                    self.cohorte.oublier();
                     self.selection = match self.session_initiale.take() {
                         Some(texte) => ouvert.lignes.iter().position(|l| ouvert.libelle(l).contains(&texte)),
                         None if self.onglet_initial.is_some() => (!ouvert.lignes.is_empty()).then_some(0),
@@ -486,6 +491,9 @@ impl Application {
         if ctx.memory(|m| m.focused().is_some()) {
             return; // un champ de saisie a le focus : les chiffres lui reviennent
         }
+        if self.onglet == Onglet::Cohorte {
+            return; // les chiffres y cochent les motifs
+        }
         let touches = [
             Key::Num1,
             Key::Num2,
@@ -512,12 +520,13 @@ impl Application {
             Onglet::Ouverture => Espace::Examiner,
             Onglet::Vue(vue) => vue.espace(),
             Onglet::Comparer => Espace::Comparer,
+            Onglet::Cohorte => Espace::Cohorte,
         }
     }
 
     /// Passe à un espace : la séance et le curseur restent ; Examiner revient à son dernier onglet.
     fn aller_espace(&mut self, espace: Espace) {
-        if espace == self.espace() || !espace_pret(espace) {
+        if espace == self.espace() {
             return;
         }
         match espace {
@@ -528,11 +537,20 @@ impl Application {
                 }
             }
             Espace::Comparer => self.onglet = Onglet::Comparer,
-            Espace::Cohorte => {}
+            Espace::Cohorte => {
+                // Première visite : l'étape d'Examiner qu'on regardait.
+                if self.cohorte.vue.is_none()
+                    && let Onglet::Vue(v) = self.retour_examiner
+                    && v.etape_bids().is_some()
+                {
+                    self.cohorte.vue = Some(v);
+                }
+                self.onglet = Onglet::Cohorte;
+            }
         }
     }
 
-    /// Les espaces du profil, en tête de fenêtre (Cohorte arrive dans une version suivante).
+    /// Les espaces du profil, en tête de fenêtre.
     fn choix_espace(&mut self, ui: &mut Ui) {
         let courant = self.espace();
         let espaces = self.profil.espaces();
@@ -549,13 +567,12 @@ impl Application {
             let aide = match espace {
                 Espace::Examiner => "une séance, étape par étape",
                 Espace::Comparer => "2 à 4 résultats d'une même étape côte à côte, en aveugle si on veut",
-                Espace::Cohorte => "revue des séances d'une étude, l'une après l'autre · prochaine version",
+                Espace::Cohorte => "revue d'une étape sur les séances de l'étude, l'une après l'autre, au clavier",
                 Espace::Simuler => "simulation du plissement",
             };
             let reponse = ui
-                .add_enabled(espace_pret(espace), egui::Button::selectable(espace == courant, texte))
-                .on_hover_text(format!("{aide} · {raccourci}"))
-                .on_disabled_hover_text(aide);
+                .add(egui::Button::selectable(espace == courant, texte))
+                .on_hover_text(format!("{aide} · {raccourci}"));
             if reponse.clicked() {
                 self.aller_espace(espace);
             }
@@ -717,7 +734,9 @@ impl Application {
     fn barre_pied(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let outil = match self.onglet {
-                Onglet::Ouverture | Onglet::Comparer => concat!("guioxide ", env!("CARGO_PKG_VERSION")),
+                Onglet::Ouverture | Onglet::Comparer | Onglet::Cohorte => {
+                    concat!("guioxide ", env!("CARGO_PKG_VERSION"))
+                }
                 Onglet::Vue(vue) => self
                     .profil
                     .numero(vue)
@@ -873,14 +892,92 @@ impl Application {
             return;
         };
         let chemins = ouvert.chemins(ligne, &self.sortie);
-        let sujet = &ouvert.jeu.sujets[ligne.sujet];
-        let seance = match &sujet.sessions[ligne.session].id {
-            Some(ses) => format!("{}_{ses}", sujet.id),
-            None => sujet.id.clone(),
-        };
         self.visualisation.suivre(chemins.derivees(), i);
         self.visualisation
-            .comparer(ui, &chemins, &ligne.essais, &seance, &mut self.curseur);
+            .comparer(ui, &chemins, &ligne.essais, &mut self.curseur);
+    }
+
+    /// Espace Cohorte : barre de revue, puis l'écran de l'étape pour la séance courante de la file.
+    fn ecran_cohorte(&mut self, ui: &mut Ui) {
+        let Some(ouvert) = self.ouvert.as_ref().filter(|_| self.ulf.is_none()) else {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    let texte = if self.ulf.is_some() {
+                        "Cohorte porte sur les séances d'un jeu BIDS"
+                    } else {
+                        "Ouvrir un jeu BIDS sur l'écran d'ouverture"
+                    };
+                    ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
+                });
+            });
+            return;
+        };
+        let nom = |i: usize| ouvert.lignes.get(i).map(|l| ouvert.libelle(l)).unwrap_or_default();
+        let mut action = None;
+        egui::Panel::top("cohorte_barre").show(ui, |ui| {
+            ui.add_space(3.0);
+            action = self.cohorte.barre(
+                ui,
+                &self.profil,
+                &ouvert.lignes,
+                &nom,
+                self.visualisation.operateur(),
+                ouvert.libre,
+            );
+            ui.add_space(3.0);
+        });
+        if let Some(crate::cohorte::Action::Enregistrer { ligne, evaluation }) = action {
+            let resultat = self.enregistrer_cohorte(ligne, evaluation);
+            self.cohorte.enregistre(resultat);
+            self.visualisation.rafraichir();
+        }
+        let Some(courante) = self.cohorte.courante() else {
+            egui::CentralPanel::default().show(ui, |_| {});
+            return;
+        };
+        if self.selection != Some(courante) {
+            self.selection = Some(courante);
+            self.essai_affiche = None;
+        }
+        if let Some(vue) = self.cohorte.vue {
+            self.ecran_etape(ui, vue);
+        }
+    }
+
+    /// Écrit l'avis de Cohorte dans le `desc-qc.json` de la séance et dans `qc.tsv` ; met à jour le tableau.
+    fn enregistrer_cohorte(
+        &mut self,
+        ligne: usize,
+        mut evaluation: guioxide_bids::Evaluation,
+    ) -> Result<String, String> {
+        let etape = self.cohorte.vue.and_then(Vue::etape_bids).ok_or("aucune étape revue")?;
+        let cle = guioxide_bids::cle_qc(etape);
+        let graine = self.cohorte.graine();
+        let ouvert = self.ouvert.as_mut().ok_or("aucun jeu ouvert")?;
+        let l = ouvert.lignes.get(ligne).ok_or("séance introuvable")?;
+        let chemins = ouvert.chemins(l, &self.sortie);
+        let libelle = ouvert.libelle(l);
+        evaluation.outil = crate::etapes::outil_de(&chemins, etape);
+        let mut qc = guioxide_bids::Qc::lire(&chemins.qc()).map_err(|e| e.to_string())?;
+        qc.etapes.insert(cle.to_owned(), evaluation.clone());
+        qc.ecrire(&chemins.qc(), &chemins.racine_guioxide())
+            .and_then(|()| {
+                guioxide_bids::journaliser(
+                    &guioxide_bids::fichier_qc_tsv(&chemins.racine_guioxide()),
+                    chemins.seance(),
+                    cle,
+                    &evaluation,
+                    graine,
+                )
+            })
+            .map_err(|e| e.to_string())?;
+        ouvert.lignes[ligne].qc = qc;
+        let motifs = if evaluation.motifs.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", evaluation.motifs.join(", "))
+        };
+        Ok(format!("{libelle} : {}{motifs}", evaluation.avis.libelle()))
     }
 
     /// Gabarit des onglets d'étape : données de l'étape à gauche, visualiseur au centre, qualité à droite.
@@ -951,6 +1048,7 @@ impl eframe::App for Application {
             Onglet::Ouverture => self.ecran_ouverture(ui, &mut actions),
             Onglet::Vue(vue) => self.ecran_etape(ui, vue),
             Onglet::Comparer => self.ecran_comparer(ui),
+            Onglet::Cohorte => self.ecran_cohorte(ui),
         }
         // Une validation enregistrée met à jour la ligne du tableau des sessions.
         if let Some(qc) = self.visualisation.validation_modifiee()
@@ -1140,11 +1238,6 @@ impl Application {
             self.choisir_ajouts(ctx, true);
         }
     }
-}
-
-/// Vrai pour un espace déjà disponible (Cohorte vient ensuite).
-fn espace_pret(espace: Espace) -> bool {
-    matches!(espace, Espace::Examiner | Espace::Comparer | Espace::Simuler)
 }
 
 fn chiffre(n: u8) -> Key {
