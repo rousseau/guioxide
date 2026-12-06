@@ -1,0 +1,47 @@
+name: Guide
+
+# Guide d'utilisation (mdBook, dossier guide/) : construit à chaque changement, publié sur GitHub Pages depuis main.
+
+on:
+  push:
+    branches: [main]
+    paths: ["guide/**", ".github/workflows/guide.yml"]
+  pull_request:
+    paths: ["guide/**", ".github/workflows/guide.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  construire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: mdBook
+        run: |
+          curl -fsSL https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Liens internes
+        run: python3 -I guide/verifier-liens.py guide/src
+      - name: Construction (sans avertissement)
+        run: |
+          mdbook build guide 2>&1 | tee "$RUNNER_TEMP/mdbook.log"
+          ! grep -E "WARN|ERROR" "$RUNNER_TEMP/mdbook.log"
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: guide/book
+
+  publier:
+    if: github.ref == 'refs/heads/main'
+    needs: construire
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - id: deploiement
+        uses: actions/deploy-pages@v4
