@@ -6,6 +6,7 @@
 mod ajouts;
 mod avancement;
 mod chemins;
+mod essais;
 mod jeu;
 mod qc;
 
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 pub use ajouts::{Ajout, Ajouts, PROFONDEUR, Role, deviner as deviner_role};
 pub use avancement::{etat_etape, etats_chemins, etats_session};
 pub use chemins::CheminsSession;
+pub use essais::{Entree, Essai, Statut, dossier_essais, lister as lister_essais};
 pub use guioxide_data::Tableau;
 pub use jeu::{
     COLONNE_AGE, Derivee, JeuBids, Pile, Session, Sujet, indexer, indexer_avec, lister_derivees, trouver_racine,

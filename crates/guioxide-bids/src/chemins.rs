@@ -15,6 +15,8 @@ pub struct CheminsSession {
     ajouts: Ajouts,
     /// Jeu libre : pas de dérivées, pas d'écriture (validation indisponible).
     libre: bool,
+    /// `derivatives/` d'un essai affiché : ses fichiers passent avant ceux de l'étude (après les fichiers ajoutés).
+    essai: Option<PathBuf>,
 }
 
 impl CheminsSession {
@@ -25,6 +27,43 @@ impl CheminsSession {
             prefixe: session.prefixe(sujet),
             ajouts: Ajouts::default(),
             libre: false,
+            essai: None,
+        }
+    }
+
+    /// Les mêmes chemins, avec les sorties d'un essai (`derivatives/` de l'essai) devant celles de l'étude.
+    pub fn avec_essai(mut self, derivees_essai: Option<PathBuf>) -> CheminsSession {
+        self.essai = derivees_essai;
+        self
+    }
+
+    /// `derivatives/` de l'essai affiché, s'il y en a un.
+    pub fn essai(&self) -> Option<&Path> {
+        self.essai.as_deref()
+    }
+
+    /// Dossier de la session relatif à `derivatives/<pipeline>/` : `sub-X[/ses-Y]`.
+    pub fn dossier_session(&self) -> &Path {
+        &self.dossier
+    }
+
+    /// Fichier `nom` de `pipeline` : celui de l'essai affiché s'il existe, sinon celui de l'étude.
+    fn fichier(&self, pipeline: &str, nom: &str) -> PathBuf {
+        if let Some(e) = &self.essai {
+            let c = e.join(pipeline).join(&self.dossier).join("anat").join(nom);
+            if c.exists() {
+                return c;
+            }
+        }
+        self.anat(pipeline).join(nom)
+    }
+
+    /// Fichier `nom` de `pipeline` qui va avec `principal` (paramètres, mouvement… d'un volume) : de l'essai si
+    /// `principal` en vient, même s'il y manque, plutôt que celui de l'étude, qui décrirait un autre calcul.
+    fn fichier_lie(&self, pipeline: &str, nom: &str, principal: &Path) -> PathBuf {
+        match &self.essai {
+            Some(e) if principal.starts_with(e) => e.join(pipeline).join(&self.dossier).join("anat").join(nom),
+            _ => self.fichier(pipeline, nom),
         }
     }
 
@@ -61,6 +100,8 @@ impl CheminsSession {
     pub fn origine<'a>(&self, chemin: &Path, defaut: &'a str) -> &'a str {
         if self.ajouts.contient(chemin) {
             "ajouté"
+        } else if self.essai.as_ref().is_some_and(|e| chemin.starts_with(e)) {
+            "essai"
         } else {
             defaut
         }
@@ -73,9 +114,24 @@ impl CheminsSession {
             .join(format!("{}_desc-ajouts.json", self.prefixe))
     }
 
-    /// Runs gyroxide ajoutés à la main : (étiquette, dossier).
+    /// Runs gyroxide ajoutés à la main, puis ceux de l'essai affiché : (étiquette, dossier).
     pub fn runs_ajoutes(&self) -> Vec<(String, PathBuf)> {
-        self.ajouts.runs()
+        let mut runs = self.ajouts.runs();
+        if let Some(e) = &self.essai
+            && let Ok(entrees) = std::fs::read_dir(e.join("gyroxide").join(&self.dossier).join("anat"))
+        {
+            let mut d: Vec<PathBuf> = entrees
+                .filter_map(Result::ok)
+                .map(|x| x.path())
+                .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("run-")))
+                .collect();
+            d.sort();
+            runs.extend(d.into_iter().map(|p| {
+                let nom = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                (format!("essai · {nom}"), p)
+            }));
+        }
+        runs
     }
 
     /// Dossier `derivatives/` de la sortie choisie.
@@ -105,8 +161,7 @@ impl CheminsSession {
             .nom
             .strip_suffix(&format!("_{}", pile.contraste))
             .unwrap_or(&pile.nom);
-        self.anat("medx-fetalbet")
-            .join(format!("{entites}_desc-brain_mask.nii.gz"))
+        self.fichier("medx-fetalbet", &format!("{entites}_desc-brain_mask.nii.gz"))
     }
 
     /// Volume reconstruit (`medx-svr`).
@@ -114,8 +169,7 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::Volume) {
             return c;
         }
-        self.anat("medx-svr")
-            .join(format!("{}_desc-svr_T2w.nii.gz", self.prefixe))
+        self.fichier("medx-svr", &format!("{}_desc-svr_T2w.nii.gz", self.prefixe))
     }
 
     /// Paramètres de la reconstruction (`.json` voisin du volume).
@@ -123,8 +177,7 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::Volume) {
             return voisin(&c, "json");
         }
-        self.anat("medx-svr")
-            .join(format!("{}_desc-svr_T2w.json", self.prefixe))
+        self.fichier_lie("medx-svr", &format!("{}_desc-svr_T2w.json", self.prefixe), &self.svr())
     }
 
     /// Mouvement par coupe estimé par le SVR.
@@ -132,8 +185,11 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::Mouvement) {
             return c;
         }
-        self.anat("medx-svr")
-            .join(format!("{}_desc-svr_motion.tsv", self.prefixe))
+        self.fichier_lie(
+            "medx-svr",
+            &format!("{}_desc-svr_motion.tsv", self.prefixe),
+            &self.svr(),
+        )
     }
 
     /// Qualité par coupe après recalage (SVR).
@@ -141,8 +197,11 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::Qualite) {
             return c;
         }
-        self.anat("medx-svr")
-            .join(format!("{}_desc-svr_slicequality.tsv", self.prefixe))
+        self.fichier_lie(
+            "medx-svr",
+            &format!("{}_desc-svr_slicequality.tsv", self.prefixe),
+            &self.svr(),
+        )
     }
 
     /// Qualité des acquisitions avant reconstruction, si medoxide la calcule.
@@ -150,8 +209,7 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::QualiteAcquisition) {
             return c;
         }
-        self.anat("medx-svr")
-            .join(format!("{}_desc-acq_slicequality.tsv", self.prefixe))
+        self.fichier("medx-svr", &format!("{}_desc-acq_slicequality.tsv", self.prefixe))
     }
 
     /// Segmentation (`medx-bounti`), sur la grille du volume reconstruit.
@@ -159,8 +217,7 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::Segmentation) {
             return c;
         }
-        self.anat("medx-bounti")
-            .join(format!("{}_desc-bounti_dseg.nii.gz", self.prefixe))
+        self.fichier("medx-bounti", &format!("{}_desc-bounti_dseg.nii.gz", self.prefixe))
     }
 
     /// Table des étiquettes de la segmentation (format BIDS `dseg.tsv`).
@@ -172,8 +229,11 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::Segmentation) {
             return voisin(&c, "tsv");
         }
-        self.anat("medx-bounti")
-            .join(format!("{}_desc-bounti_dseg.tsv", self.prefixe))
+        self.fichier_lie(
+            "medx-bounti",
+            &format!("{}_desc-bounti_dseg.tsv", self.prefixe),
+            &self.segmentation(),
+        )
     }
 
     /// Surface `white` ou `pial` ; `hemi` : `Some("L")`, `Some("R")`, ou `None` pour les deux hémisphères.
@@ -185,8 +245,7 @@ impl CheminsSession {
             return c;
         }
         let hemi = hemi.map(|h| format!("_hemi-{h}")).unwrap_or_default();
-        self.anat("surfx-surfaces")
-            .join(format!("{}{hemi}_{nom}.surf.gii", self.prefixe))
+        self.fichier("surfx-surfaces", &format!("{}{hemi}_{nom}.surf.gii", self.prefixe))
     }
 
     /// Champ par sommet (`curv`, `sulc`, `thickness`…) d'un hémisphère.
@@ -198,8 +257,7 @@ impl CheminsSession {
             return c;
         }
         let hemi = hemi.map(|h| format!("_hemi-{h}")).unwrap_or_default();
-        self.anat("surfx-surfaces")
-            .join(format!("{}{hemi}_{nom}.shape.gii", self.prefixe))
+        self.fichier("surfx-surfaces", &format!("{}{hemi}_{nom}.shape.gii", self.prefixe))
     }
 
     /// Contrôle des maillages (une ligne par surface).
@@ -207,8 +265,7 @@ impl CheminsSession {
         if let Some(c) = self.ajoute(Role::ControleSurfaces) {
             return c;
         }
-        self.anat("surfx-surfaces")
-            .join(format!("{}_desc-surfqc.tsv", self.prefixe))
+        self.fichier("surfx-surfaces", &format!("{}_desc-surfqc.tsv", self.prefixe))
     }
 
     /// Dossier `derivatives/guioxide` : les annotations de guioxide.
@@ -223,8 +280,88 @@ impl CheminsSession {
             .join(format!("{}_desc-qc.json", self.prefixe))
     }
 
+    /// Maillage tétraédrique d'un hémisphère (`gyroxide mesh`).
+    pub fn maillage(&self, hemi: &str) -> PathBuf {
+        self.fichier("gyroxide", &format!("{}_hemi-{hemi}_desc-tetgen_tet.vtu", self.prefixe))
+    }
+
+    /// Les chemins du contrat seuls, sans fichiers ajoutés ni essai : là où chaque fichier doit être dans des
+    /// dérivées (celles de l'étude, ou celles d'un essai pour y placer ses entrées).
+    pub fn contrat(&self) -> CheminsSession {
+        CheminsSession {
+            ajouts: Ajouts::default(),
+            essai: None,
+            ..self.clone()
+        }
+    }
+
     /// Dossier des runs gyroxide (`run-*`).
     pub fn simulations(&self) -> PathBuf {
         self.anat("gyroxide")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn essai_devant_l_etude_ajout_devant_l_essai() {
+        let t = tempfile::tempdir().unwrap();
+        let sujet = Sujet {
+            id: "sub-01".into(),
+            sessions: vec![Session {
+                id: Some("ses-01".into()),
+                age: None,
+                piles: vec![],
+            }],
+        };
+        let etude = t.path().join("derivatives");
+        let essai = t.path().join("essai/derivatives");
+        let c = CheminsSession::new(&etude, &sujet, &sujet.sessions[0]);
+        let ecrire = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        let svr_etude = c.svr();
+        let seg_etude = c.segmentation();
+        ecrire(&svr_etude);
+        ecrire(&seg_etude);
+        let svr_essai = essai.join("medx-svr/sub-01/ses-01/anat/sub-01_ses-01_desc-svr_T2w.nii.gz");
+        ecrire(&svr_essai);
+        let ce = c.clone().avec_essai(Some(essai.clone()));
+        assert_eq!(ce.svr(), svr_essai);
+        assert_eq!(ce.origine(&ce.svr(), "medx svr"), "essai");
+        // Les paramètres vont avec le volume de l'essai, même absents, plutôt que ceux de l'étude.
+        ecrire(&c.parametres_svr());
+        assert!(ce.parametres_svr().starts_with(&essai));
+        assert!(ce.mouvement().starts_with(&essai));
+        // Absent de l'essai : celui de l'étude.
+        assert_eq!(ce.segmentation(), seg_etude);
+        assert_eq!(ce.origine(&ce.segmentation(), "medx bounti"), "medx bounti");
+        // Le contrat ignore l'essai.
+        assert_eq!(ce.contrat().svr(), svr_etude);
+        assert_eq!(
+            ce.contrat().svr().strip_prefix(ce.derivees()).unwrap(),
+            Path::new("medx-svr/sub-01/ses-01/anat/sub-01_ses-01_desc-svr_T2w.nii.gz")
+        );
+        // Un volume ajouté passe devant l'essai.
+        let ajoute = t.path().join("a/vol.nii.gz");
+        ecrire(&ajoute);
+        let mut ajouts = Ajouts::default();
+        ajouts.fichiers.push(crate::Ajout {
+            chemin: ajoute.clone(),
+            role: Role::Volume,
+            etiquette: "a".into(),
+            pile: None,
+            date: String::new(),
+        });
+        let ca = ce.avec_ajouts(ajouts);
+        assert_eq!(ca.svr(), ajoute);
+        // Runs de l'essai listés après les ajoutés.
+        std::fs::create_dir_all(essai.join("gyroxide/sub-01/ses-01/anat/run-guioxide")).unwrap();
+        let runs = ca.runs_ajoutes();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].0, "essai · run-guioxide");
     }
 }

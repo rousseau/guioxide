@@ -124,6 +124,11 @@ contrat).
       partir de piles NIfTI glissées, chaîne complète en séquence, journal et annulation (`chaine.rs`,
       `import.rs`) ; pas encore de file d'attente, de formulaires tirés de `--describe` ni de reprise.
 - [ ] Progression : lecture de `status.json` (gyroxide) et des sorties standard.
+- [x] Fichiers ajoutés à la main et jeu libre (déc. 2026) : rôle deviné puis modifiable, un fichier choisi
+      par rôle, liste dans `desc-ajouts.json`.
+- [x] Essais (déc. 2026) : « Lancer comme essai… » exécute un calcul avec d'autres réglages ou les
+      entrées affichées dans un dossier à part (`derivatives/guioxide/…/essais/`), sélecteur de l'essai
+      affiché, promotion en résultat de l'étude (l'ancien gardé) et suppression.
 
 *Fin* : une session va de l'examen à la simulation sans quitter guioxide.
 

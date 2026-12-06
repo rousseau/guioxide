@@ -129,6 +129,9 @@ Application
   volume, segmentation…) rend d'abord le fichier ajouté choisi pour ce rôle, sinon celui du
   contrat. Les vues n'ont donc rien à savoir des ajouts ; un jeu libre est une `CheminsSession`
   sans racine BIDS ni dérivées.
+- Un **essai** affiché s'ajoute de la même façon (`CheminsSession::avec_essai`) : ajouté, puis essai,
+  puis étude. Un essai est un calcul lancé avec `--output-dir` vers son dossier (`guioxide-bids::essais`) ;
+  le cache des volumes et maillages relit un fichier dont la date de modification a changé.
 
 ## Géométrie : règle unique
 

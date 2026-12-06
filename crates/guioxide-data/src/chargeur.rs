@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
+use std::time::SystemTime;
 
 use crate::{Maillage, VolumeLu, lire_champ, lire_surface, lire_volume};
 
@@ -15,10 +16,20 @@ pub enum Etat<T> {
     Erreur(String),
 }
 
+/// Une entrée du cache, avec la date de modification du fichier quand sa lecture a été lancée : un fichier réécrit
+/// au même chemin (calcul relancé, essai promu) est relu.
 enum Entree<T> {
-    EnCours,
-    Pret { valeur: Arc<T>, demande: u64 },
-    Erreur(String),
+    EnCours(Option<SystemTime>),
+    Pret {
+        valeur: Arc<T>,
+        demande: u64,
+        modifie: Option<SystemTime>,
+    },
+    Erreur(String, Option<SystemTime>),
+}
+
+fn date_modification(chemin: &Path) -> Option<SystemTime> {
+    std::fs::metadata(chemin).and_then(|m| m.modified()).ok()
 }
 
 type Message<T> = (PathBuf, Result<T, String>);
@@ -95,15 +106,23 @@ impl<T: Send + Sync + 'static> Chargeur<T> {
         self.recevoir();
         self.horloge += 1;
         let horloge = self.horloge;
+        let modifie = date_modification(chemin);
+        let perime = match self.entrees.get(chemin) {
+            Some(Entree::Pret { modifie: m, .. } | Entree::Erreur(_, m)) => *m != modifie,
+            _ => false,
+        };
+        if perime {
+            self.entrees.remove(chemin);
+        }
         match self.entrees.get_mut(chemin) {
-            Some(Entree::EnCours) => Etat::EnCours,
-            Some(Entree::Pret { valeur, demande }) => {
+            Some(Entree::EnCours(_)) => Etat::EnCours,
+            Some(Entree::Pret { valeur, demande, .. }) => {
                 *demande = horloge;
                 Etat::Pret(valeur.clone())
             }
-            Some(Entree::Erreur(e)) => Etat::Erreur(e.clone()),
+            Some(Entree::Erreur(e, _)) => Etat::Erreur(e.clone()),
             None => {
-                self.entrees.insert(chemin.to_path_buf(), Entree::EnCours);
+                self.entrees.insert(chemin.to_path_buf(), Entree::EnCours(modifie));
                 let (emetteur, reveil, lire) = (self.emetteur.clone(), self.reveil.clone(), self.lire);
                 let chemin = chemin.to_path_buf();
                 std::thread::spawn(move || {
@@ -118,7 +137,7 @@ impl<T: Send + Sync + 'static> Chargeur<T> {
 
     /// Oublie une erreur ou une valeur, pour relire le fichier à la prochaine demande.
     pub fn oublier(&mut self, chemin: &Path) {
-        if !matches!(self.entrees.get(chemin), Some(Entree::EnCours)) {
+        if !matches!(self.entrees.get(chemin), Some(Entree::EnCours(_))) {
             self.entrees.remove(chemin);
         }
     }
@@ -140,12 +159,17 @@ impl<T: Send + Sync + 'static> Chargeur<T> {
 
     fn recevoir(&mut self) {
         while let Ok((chemin, lu)) = self.recepteur.try_recv() {
+            let modifie = match self.entrees.get(&chemin) {
+                Some(Entree::EnCours(m)) => *m,
+                _ => None,
+            };
             let entree = match lu {
                 Ok(v) => Entree::Pret {
                     valeur: Arc::new(v),
                     demande: self.horloge,
+                    modifie,
                 },
-                Err(e) => Entree::Erreur(e),
+                Err(e) => Entree::Erreur(e, modifie),
             };
             self.entrees.insert(chemin.clone(), entree);
             self.evincer(&chemin);
@@ -168,5 +192,40 @@ impl<T: Send + Sync + 'static> Chargeur<T> {
                 None => break,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attendre(c: &mut Chargeur<String>, chemin: &Path) -> String {
+        for _ in 0..200 {
+            if let Etat::Pret(v) = c.demander(chemin) {
+                return (*v).clone();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("lecture trop longue");
+    }
+
+    #[test]
+    fn fichier_reecrit_relu() {
+        let t = tempfile::tempdir().unwrap();
+        let chemin = t.path().join("f.txt");
+        std::fs::write(&chemin, "avant").unwrap();
+        let mut c: Chargeur<String> = Chargeur::new(
+            |p| std::fs::read_to_string(p).map_err(|e| e.to_string()),
+            String::len,
+            1 << 20,
+            || {},
+        );
+        assert_eq!(attendre(&mut c, &chemin), "avant");
+        // Même chemin, autre contenu, autre date : relu.
+        std::fs::write(&chemin, "après").unwrap();
+        let f = std::fs::File::options().write(true).open(&chemin).unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+            .unwrap();
+        assert_eq!(attendre(&mut c, &chemin), "après");
     }
 }

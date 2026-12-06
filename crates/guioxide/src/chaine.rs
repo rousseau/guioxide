@@ -108,6 +108,8 @@ pub struct Etape {
     pub prevue: Option<Duration>,
     /// Nombre total de pas, si l'outil écrit son avancement dans le journal (gyroxide run : `<pas> …` par ligne).
     pub pas: Option<u64>,
+    /// Journal à cet endroit plutôt que `<journaux>/<n>-<nom>.log` (un essai : `journal.txt` dans son dossier).
+    pub journal: Option<PathBuf>,
 }
 
 impl Etape {
@@ -120,6 +122,7 @@ impl Etape {
             unites: 1.0,
             prevue: None,
             pas: None,
+            journal: None,
         }
     }
 
@@ -186,7 +189,10 @@ impl Chaine {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             for (i, etape) in etapes.iter().enumerate() {
-                let journal = journaux.join(nom_journal(i, &etape.nom));
+                let journal = etape
+                    .journal
+                    .clone()
+                    .unwrap_or_else(|| journaux.join(nom_journal(i, &etape.nom)));
                 *debut_etape.lock().unwrap() = Instant::now();
                 let lance = {
                     let mut p = partage.lock().unwrap();
@@ -264,7 +270,10 @@ impl Chaine {
     }
 
     pub fn journal(&self, i: usize) -> PathBuf {
-        self.journaux.join(nom_journal(i, &self.etapes[i].nom))
+        let e = &self.etapes[i];
+        e.journal
+            .clone()
+            .unwrap_or_else(|| self.journaux.join(nom_journal(i, &e.nom)))
     }
 }
 
