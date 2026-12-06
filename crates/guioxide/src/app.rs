@@ -576,7 +576,14 @@ impl Application {
                     }
                 }
                 (Some(ouvert), None) => {
-                    ui.label(&ouvert.jeu.nom);
+                    // Abrégé : un nom de jeu long passerait sous les boutons de droite.
+                    let nom = &ouvert.jeu.nom;
+                    let court: String = if nom.chars().count() > 32 {
+                        nom.chars().take(30).chain(['…']).collect()
+                    } else {
+                        nom.clone()
+                    };
+                    ui.label(court).on_hover_text(nom);
                     if let Some(ligne) = self
                         .selection
                         .and_then(|i| ouvert.lignes.get(i))
