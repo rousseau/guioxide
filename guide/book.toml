@@ -1,0 +1,14 @@
+[book]
+title = "oxide — guide d'utilisation"
+authors = ["François Rousseau et contributeurs"]
+language = "fr"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/rousseau/guioxide/tree/main/guide"
+edit-url-template = "https://github.com/rousseau/guioxide/edit/main/guide/{path}"
+site-url = "/guioxide/"

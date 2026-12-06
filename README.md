@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="logo de la suite oxide" width="128"></p>
+
 # guioxide
 
 Interface graphique de la suite *oxide* pour l'IRM fœtale : suivre un sujet de l'examen
@@ -39,6 +41,9 @@ Binaires cherchés dans cet ordre : `GUIOXIDE_MEDX`, `GUIOXIDE_SURFX`, `GUIOXIDE
 Plateformes visées : macOS (Apple Silicon) et Linux, au minimum.
 
 ## Documentation
+
+**Guide d'utilisation de la suite** (installer, données d'exemple, pipeline à la main, une page par outil) :
+<https://rousseau.github.io/guioxide/> (sources dans [guide/](guide/)).
 
 | Document | Contenu |
 |---|---|
