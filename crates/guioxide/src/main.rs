@@ -25,6 +25,7 @@ mod app;
 mod calculs;
 mod capture;
 mod chaine;
+mod comparer;
 mod dialogue;
 mod essais;
 mod etapes;
