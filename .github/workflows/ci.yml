@@ -58,3 +58,15 @@ jobs:
         with:
           name: captures-visuel
           path: /tmp/guioxide-visuel-*/*.png
+      # Les mêmes captures dans le journal, pour un poste qui lit les journaux mais pas les artefacts : chaque fichier
+      # entre deux lignes « ---- capture <nom> » / « ---- fin », en tar.gz puis base64.
+      - name: Captures dans le journal (si les tests visuels échouent)
+        if: ${{ failure() }}
+        run: |
+          for f in /tmp/guioxide-visuel-*/*.png; do
+            [ -f "$f" ] || continue
+            echo "---- capture $(basename "$(dirname "$f")")/$(basename "$f")"
+            tar -C "$(dirname "$f")" -czf - "$(basename "$f")" | base64 -w 0
+            echo
+            echo "---- fin"
+          done
