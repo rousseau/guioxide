@@ -94,6 +94,10 @@ le contrat de données tient.
 - Chaque outil a un test d'intégration (ignoré par défaut, lancé avant version) qui
   régénère sa part du jeu et la compare à la référence.
 
+Le guide d'utilisation (`guide/`, publié sur <https://rousseau.github.io/guioxide/>) se vérifie à la main sur ce jeu :
+`guide/verifier-pipeline.sh` rejoue les commandes de la page « Le pipeline à la main » (marquées `<!-- verifie -->`)
+et contrôle les sorties ; à relancer à chaque version des outils (trop long pour la CI).
+
 ### 6. Conventions de code et de documentation
 
 - Même `rustfmt.toml` (`max_width = 120`, réglage déjà en usage dans gyroxide) et mêmes lints
