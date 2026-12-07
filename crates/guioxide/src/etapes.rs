@@ -336,6 +336,7 @@ pub struct Visualisation {
     surfaces: Surfaces,
     simulation: Simulation,
     ulf: EcranUlf,
+    comparer: crate::comparer::Comparer,
     /// Le prochain changement de session vient de [`Visualisation::rafraichir`] : garder le curseur.
     garder_curseur: bool,
 }
@@ -363,6 +364,7 @@ impl Visualisation {
             surfaces: Surfaces::default(),
             simulation: Simulation::default(),
             ulf: EcranUlf::default(),
+            comparer: crate::comparer::Comparer::default(),
             garder_curseur: false,
         }
     }
@@ -420,6 +422,18 @@ impl Visualisation {
         curseur: &mut PointMonde,
     ) {
         self.ulf.ui(ui, &mut self.base, sortie, vue, curseur);
+    }
+
+    /// Espace Comparer : résultats d'une même étape de la séance côte à côte (`chemins` sans essai affiché).
+    pub fn comparer(
+        &mut self,
+        ui: &mut Ui,
+        chemins: &CheminsSession,
+        essais: &[guioxide_bids::Essai],
+        seance: &str,
+        curseur: &mut PointMonde,
+    ) {
+        self.comparer.ui(ui, &mut self.base, chemins, essais, seance, curseur);
     }
 
     pub fn examen(&mut self, ui: &mut Ui, session: &Session, chemins: &CheminsSession, curseur: &mut PointMonde) {
