@@ -47,6 +47,11 @@ impl CheminsSession {
         &self.dossier
     }
 
+    /// Préfixe BIDS de la séance, `sub-X_ses-Y` (ou `sub-X`).
+    pub fn seance(&self) -> &str {
+        &self.prefixe
+    }
+
     /// Fichier `nom` de `pipeline` : celui de l'essai affiché s'il existe, sinon celui de l'étude.
     fn fichier(&self, pipeline: &str, nom: &str) -> PathBuf {
         if let Some(e) = &self.essai {

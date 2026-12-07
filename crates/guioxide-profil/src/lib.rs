@@ -176,6 +176,9 @@ pub struct Profil {
     /// Âge des sessions ; absent : pas d'âge (séance ULF, fantôme).
     #[serde(default)]
     pub age: Option<Age>,
+    /// Motifs proposés à la validation (« à revoir », « rejeté ») : touches 1 à 9 dans l'espace Cohorte.
+    #[serde(default)]
+    pub motifs: Vec<String>,
     pub etapes: Vec<EtapeProfil>,
 }
 
@@ -209,6 +212,11 @@ impl Profil {
         {
             return Err(invalide(
                 "l'identifiant s'écrit en minuscules ASCII, chiffres et tirets".into(),
+            ));
+        }
+        if self.motifs.len() > 9 || self.motifs.iter().any(|m| m.trim().is_empty() || m.contains(',')) {
+            return Err(invalide(
+                "au plus 9 motifs, non vides et sans virgule (séparateur de qc.tsv)".into(),
             ));
         }
         if self.etapes.is_empty() || self.etapes.len() > ETAPES_MAX {
@@ -358,6 +366,20 @@ mod tests {
         let u = Profil::ulf();
         assert_eq!(u.espaces(), [Espace::Examiner, Espace::Comparer, Espace::Cohorte]);
         assert_eq!(u.etapes_de(Espace::Examiner).count(), u.etapes.len());
+    }
+
+    #[test]
+    fn motifs_des_profils() {
+        assert_eq!(Profil::foetal().motifs.len(), 6);
+        assert_eq!(Profil::ulf().motifs[0], "bruit");
+        let texte = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/profils/foetal.toml")).unwrap();
+        let virgule = texte.replace("\"mouvement\"", "\"mouvement, flou\"");
+        assert!(
+            Profil::depuis_toml(&virgule)
+                .unwrap_err()
+                .to_string()
+                .contains("virgule")
+        );
     }
 
     #[test]

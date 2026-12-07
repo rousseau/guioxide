@@ -50,7 +50,7 @@ impl Default for Comparer {
     }
 }
 
-fn graine_du_moment() -> u64 {
+pub(crate) fn graine_du_moment() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64)

@@ -18,7 +18,7 @@ La séance choisie, le curseur et l'essai affiché restent les mêmes d'un espac
 - **Simuler** : l'étape de simulation, avec ses calculs (maillage, simulation). Présent seulement si le profil a
   une étape de simulation (pas pour l'ULF).
 - **Comparer** : 2 à 4 résultats d'une même étape de la séance côte à côte, en aveugle si on veut (voir plus bas).
-- **Cohorte** (prochaine version) : revue des séances d'une étude, l'une après l'autre, au clavier.
+- **Cohorte** : revue d'une étape sur les séances de l'étude, l'une après l'autre, au clavier (voir plus bas).
 
 Les numéros d'étape ne changent pas : la touche `4` et `--onglet 4` ouvrent la simulation, donc l'espace Simuler.
 
@@ -47,6 +47,26 @@ Les numéros d'étape ne changent pas : la touche `4` et `--onglet 4` ouvrent la
   notée, les ajoute à `derivatives/guioxide/comparaisons.tsv` ([donnees.md](donnees.md)) et révèle les résultats.
   Rien n'est écrit pour un jeu libre.
 - Une planche de la comparaison s'enregistre avec la capture de la fenêtre (`Ctrl/Cmd + Maj + S`).
+
+## Cohorte
+
+Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner), pour la séance courante de la file :
+
+```
+│ REVOIR  1 Examen  [2 Reconstruction]  3 Surfaces │ ☑ pas encore évaluées  ☐ ordre au hasard          │
+│ ◀ 1 / 40 ▶  sub-012 / ses-01  pas encore évaluée │ validé · V   à revoir · D   rejeté · X            │
+│ ☐ 1 mouvement ☐ 2 repliement … │ [note] │ Opérateur [FR] │ Enregistrer · Entrée                      │
+```
+
+- **File** : les séances dont l'étape est faite, seulement celles pas encore évaluées si la case est cochée, dans
+  l'ordre du tableau ou tirées au hasard (graine affichée, « nouveau tirage » ; la graine est notée dans `qc.tsv`).
+  À la première visite, l'étape revue est celle qu'on regardait dans Examiner.
+- **Clavier** (sans champ de saisie actif) : `V` enregistre « validé » et passe à la suivante ; `D` (à revoir) et
+  `X` (rejeté) choisissent l'avis, `1`…`9` cochent les motifs du profil, `Entrée` enregistre et passe à la suivante ;
+  `N` et `P` passent à la séance suivante ou précédente sans rien écrire.
+- **Motifs** : ceux du profil ([profils.md](profils.md)), pour « à revoir » et « rejeté ».
+- Chaque avis va dans le `desc-qc.json` de la séance et une ligne de `derivatives/guioxide/qc.tsv`
+  ([donnees.md](donnees.md)) ; la colonne « Validation » du tableau des sessions suit.
 
 ## Gabarit commun aux onglets 1 à 4
 

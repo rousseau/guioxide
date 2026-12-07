@@ -176,6 +176,14 @@ pub struct Validation {
     modifiee: bool,
 }
 
+/// Outil et version (`GeneratedBy`) de la dérivée que valide l'étape, s'ils sont connus.
+pub fn outil_de(chemins: &CheminsSession, etape: Etape) -> Option<String> {
+    lister_derivees(chemins.derivees())
+        .ok()
+        .and_then(|d| d.into_iter().find(|d| d.pipeline == pipeline(etape)))
+        .and_then(|d| d.generateur)
+}
+
 /// Dérivée dont l'étape valide les sorties.
 fn pipeline(etape: Etape) -> &'static str {
     match etape {
@@ -287,20 +295,31 @@ impl Base {
                 None => bouton,
             };
             if let (true, Some(avis)) = (bouton.clicked(), *avis) {
-                let outil = lister_derivees(chemins.derivees())
-                    .ok()
-                    .and_then(|d| d.into_iter().find(|d| d.pipeline == pipeline(etape)))
-                    .and_then(|d| d.generateur);
+                // Les motifs cochés dans l'espace Cohorte restent, sauf pour une étape validée.
+                let motifs = match (avis, v.qc.evaluation(etape)) {
+                    (Avis::Valide, _) | (_, None) => Vec::new(),
+                    (_, Some(e)) => e.motifs.clone(),
+                };
                 let evaluation = Evaluation {
                     avis,
                     note: note.trim().to_owned(),
                     operateur: self.operateur.trim().to_owned(),
                     date: maintenant_iso(),
-                    outil,
+                    outil: outil_de(chemins, etape),
+                    motifs,
                 };
                 let mut qc = v.qc.clone();
                 qc.etapes.insert(cle.to_owned(), evaluation);
-                match qc.ecrire(&chemins.qc(), &chemins.racine_guioxide()) {
+                let ecrit = qc.ecrire(&chemins.qc(), &chemins.racine_guioxide()).and_then(|()| {
+                    guioxide_bids::journaliser(
+                        &guioxide_bids::fichier_qc_tsv(&chemins.racine_guioxide()),
+                        chemins.seance(),
+                        cle,
+                        &qc.etapes[cle],
+                        None,
+                    )
+                });
+                match ecrit {
                     Ok(()) => (v.qc, v.erreur, v.modifiee) = (qc, None, true),
                     Err(e) => v.erreur = Some(e.to_string()),
                 }
@@ -430,10 +449,10 @@ impl Visualisation {
         ui: &mut Ui,
         chemins: &CheminsSession,
         essais: &[guioxide_bids::Essai],
-        seance: &str,
         curseur: &mut PointMonde,
     ) {
-        self.comparer.ui(ui, &mut self.base, chemins, essais, seance, curseur);
+        self.comparer
+            .ui(ui, &mut self.base, chemins, essais, chemins.seance(), curseur);
     }
 
     pub fn examen(&mut self, ui: &mut Ui, session: &Session, chemins: &CheminsSession, curseur: &mut PointMonde) {
