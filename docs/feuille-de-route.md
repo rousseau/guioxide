@@ -139,6 +139,14 @@ contrat).
       `derivatives/guioxide/sub-X/ses-Y/sub-X_ses-Y_desc-qc.json` (voir [donnees.md](donnees.md)).
 - [x] Colonne « Validation » dans le tableau des sessions, mise à jour à l'enregistrement.
 
+## Espaces de travail (décision du 27 nov. 2026)
+
+- [x] Cadre : Examiner, Comparer, Cohorte, Simuler dans l'en-tête ; Simuler sorti de la barre d'étapes et présent
+      seulement pour un profil qui simule ; séance, curseur et essai partagés.
+- [ ] Comparer : 2 à 4 résultats d'une étape (étude, essais, dérivées tierces), vues synchronisées, mode aveugle,
+      notes en TSV, planche PNG.
+- [ ] Cohorte : file de revue d'une étape au clavier, ordre aléatoire à graine notée, `desc-qc.json` v2 et `qc.tsv`.
+
 ## Plus tard
 
 - Multi-contraste (T1w, …) : sélecteur actif, superposition de contrastes recalés.
