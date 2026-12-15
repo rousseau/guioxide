@@ -143,8 +143,10 @@ contrat).
 
 - [x] Cadre : Examiner, Comparer, Cohorte, Simuler dans l'en-tête ; Simuler sorti de la barre d'étapes et présent
       seulement pour un profil qui simule ; séance, curseur et essai partagés.
-- [ ] Comparer : 2 à 4 résultats d'une étape (étude, essais, dérivées tierces), vues synchronisées, mode aveugle,
-      notes en TSV, planche PNG.
+- [x] Comparer : 2 à 4 résultats d'une étape (étude, essais, fichiers ajoutés), vues synchronisées, mode aveugle,
+      notes dans `comparaisons.tsv`, planche par la capture de la fenêtre.
+- [ ] Comparer, suite : planche sujets × résultats sur plusieurs séances (avec Cohorte), autres étapes (masques,
+      surfaces).
 - [ ] Cohorte : file de revue d'une étape au clavier, ordre aléatoire à graine notée, `desc-qc.json` v2 et `qc.tsv`.
 
 ## Plus tard

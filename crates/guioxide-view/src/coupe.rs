@@ -183,6 +183,17 @@ impl VueCoupe {
         }
     }
 
+    /// Cadrage courant (centre, zoom) : pour synchroniser des vues qui comparent des résultats.
+    pub fn cadrage(&self) -> (Option<[f64; 3]>, Option<f32>) {
+        (self.centre, self.zoom)
+    }
+
+    /// Impose le cadrage d'une autre vue.
+    pub fn imposer_cadrage(&mut self, (centre, zoom): (Option<[f64; 3]>, Option<f32>)) {
+        self.centre = centre;
+        self.zoom = zoom;
+    }
+
     /// Recadre sur les couches au prochain affichage.
     pub fn recadrer(&mut self) {
         self.centre = None;

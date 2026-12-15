@@ -6,6 +6,7 @@
 mod ajouts;
 mod avancement;
 mod chemins;
+pub mod comparaison;
 mod essais;
 mod jeu;
 mod qc;

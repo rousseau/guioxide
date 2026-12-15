@@ -244,6 +244,22 @@ derivatives/guioxide/sub-X/ses-Y/essais/2026-12-05_140211-svr/
 - Promotion : les fichiers ordinaires de `derivatives/` de l'essai (pas ses liens) sont copiés dans les
   dérivées de l'étude ; ceux qu'ils remplacent sont d'abord déplacés dans un nouvel essai `-ancien`.
 
+### Comparaisons notées
+
+L'espace Comparer ajoute une ligne par résultat noté à `derivatives/guioxide/comparaisons.tsv` (en-tête écrit
+à la première note, jamais réécrit) :
+
+```
+date	seance	quoi	lettre	resultat	note	aveugle	graine	operateur	chemin
+2026-12-06T11:39:57Z	sub-01_ses-01	volume	B	étude	3	oui	1796557184456410200	alice	/…/desc-svr_T2w.nii.gz
+```
+
+- `quoi` : `volume` (volumes reconstruits) ou `segmentation`.
+- `resultat` : `étude`, `essai <date> · <étiquette>` ou `ajouté <étiquette>` ; `chemin` : le fichier noté.
+- `note` : 1 mauvais, 2 passable, 3 bon, 4 très bon.
+- En aveugle, `lettre` est la lettre montrée (A–D) et `graine` celle du tirage : l'ordre se refait à
+  l'identique (SplitMix64 puis Fisher-Yates). Hors aveugle, `lettre` est vide.
+
 ## 5 · Description des outils — `--describe` (schéma `oxide-describe/1`)
 
 **Statut : validé par François le 18 novembre 2026 (les dix points), implémenté dans les trois outils (E58, 19 novembre

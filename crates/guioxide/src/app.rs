@@ -37,6 +37,8 @@ enum Choix {
 pub enum Onglet {
     Ouverture,
     Vue(Vue),
+    /// Espace Comparer, sur la séance choisie.
+    Comparer,
 }
 
 pub struct Application {
@@ -509,6 +511,7 @@ impl Application {
         match self.onglet {
             Onglet::Ouverture => Espace::Examiner,
             Onglet::Vue(vue) => vue.espace(),
+            Onglet::Comparer => Espace::Comparer,
         }
     }
 
@@ -524,11 +527,12 @@ impl Application {
                     self.onglet = Onglet::Vue(e.vue);
                 }
             }
-            Espace::Comparer | Espace::Cohorte => {}
+            Espace::Comparer => self.onglet = Onglet::Comparer,
+            Espace::Cohorte => {}
         }
     }
 
-    /// Les espaces du profil, en tête de fenêtre (Comparer et Cohorte arrivent dans les versions suivantes).
+    /// Les espaces du profil, en tête de fenêtre (Cohorte arrive dans une version suivante).
     fn choix_espace(&mut self, ui: &mut Ui) {
         let courant = self.espace();
         let espaces = self.profil.espaces();
@@ -544,7 +548,7 @@ impl Application {
             };
             let aide = match espace {
                 Espace::Examiner => "une séance, étape par étape",
-                Espace::Comparer => "2 à 4 résultats d'une même étape côte à côte · prochaine version",
+                Espace::Comparer => "2 à 4 résultats d'une même étape côte à côte, en aveugle si on veut",
                 Espace::Cohorte => "revue des séances d'une étude, l'une après l'autre · prochaine version",
                 Espace::Simuler => "simulation du plissement",
             };
@@ -713,7 +717,7 @@ impl Application {
     fn barre_pied(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let outil = match self.onglet {
-                Onglet::Ouverture => concat!("guioxide ", env!("CARGO_PKG_VERSION")),
+                Onglet::Ouverture | Onglet::Comparer => concat!("guioxide ", env!("CARGO_PKG_VERSION")),
                 Onglet::Vue(vue) => self
                     .profil
                     .numero(vue)
@@ -848,6 +852,37 @@ impl Application {
         self.gabarit_vide(ui, vue);
     }
 
+    /// Espace Comparer sur la séance choisie : étude, essais réussis et fichiers ajoutés.
+    fn ecran_comparer(&mut self, ui: &mut Ui) {
+        let Some((ouvert, ligne, i)) = self
+            .ouvert
+            .as_ref()
+            .zip(self.selection)
+            .and_then(|(o, i)| Some((o, o.lignes.get(i)?, i)))
+        else {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    let texte = if self.ulf.is_some() {
+                        "Comparer porte sur les séances d'un jeu BIDS"
+                    } else {
+                        "Choisir une session sur l'écran d'ouverture"
+                    };
+                    ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
+                });
+            });
+            return;
+        };
+        let chemins = ouvert.chemins(ligne, &self.sortie);
+        let sujet = &ouvert.jeu.sujets[ligne.sujet];
+        let seance = match &sujet.sessions[ligne.session].id {
+            Some(ses) => format!("{}_{ses}", sujet.id),
+            None => sujet.id.clone(),
+        };
+        self.visualisation.suivre(chemins.derivees(), i);
+        self.visualisation
+            .comparer(ui, &chemins, &ligne.essais, &seance, &mut self.curseur);
+    }
+
     /// Gabarit des onglets d'étape : données de l'étape à gauche, visualiseur au centre, qualité à droite.
     fn gabarit_vide(&self, ui: &mut Ui, vue: Vue) {
         let numero = self.profil.numero(vue).unwrap_or(0);
@@ -915,6 +950,7 @@ impl eframe::App for Application {
         match self.onglet {
             Onglet::Ouverture => self.ecran_ouverture(ui, &mut actions),
             Onglet::Vue(vue) => self.ecran_etape(ui, vue),
+            Onglet::Comparer => self.ecran_comparer(ui),
         }
         // Une validation enregistrée met à jour la ligne du tableau des sessions.
         if let Some(qc) = self.visualisation.validation_modifiee()
@@ -1106,9 +1142,9 @@ impl Application {
     }
 }
 
-/// Vrai pour un espace déjà disponible (Comparer et Cohorte viennent ensuite).
+/// Vrai pour un espace déjà disponible (Cohorte vient ensuite).
 fn espace_pret(espace: Espace) -> bool {
-    matches!(espace, Espace::Examiner | Espace::Simuler)
+    matches!(espace, Espace::Examiner | Espace::Comparer | Espace::Simuler)
 }
 
 fn chiffre(n: u8) -> Key {

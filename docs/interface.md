@@ -17,10 +17,36 @@ La séance choisie, le curseur et l'essai affiché restent les mêmes d'un espac
   profil fœtal). On y revient au dernier onglet quitté.
 - **Simuler** : l'étape de simulation, avec ses calculs (maillage, simulation). Présent seulement si le profil a
   une étape de simulation (pas pour l'ULF).
-- **Comparer** (prochaine version) : 2 à 4 résultats d'une même étape côte à côte, en aveugle si on veut.
+- **Comparer** : 2 à 4 résultats d'une même étape de la séance côte à côte, en aveugle si on veut (voir plus bas).
 - **Cohorte** (prochaine version) : revue des séances d'une étude, l'une après l'autre, au clavier.
 
 Les numéros d'étape ne changent pas : la touche `4` et `--onglet 4` ouvrent la simulation, donc l'espace Simuler.
+
+## Comparer
+
+```
+┌──────────────────┬───────────────────────────┬───────────────────────────┐
+│ Volumes │ Segm.  │ A · étude                 │ B · essai 12-05 13:59 · … │
+│ Résultats ☑☑☑☐   │        (vue de coupe)     │        (vue de coupe)     │
+│ Aveugle ☐ graine │ note 1 2 3 4              │ note 1 2 3 4              │
+│ Plan axial …     ├───────────────────────────┼───────────────────────────┤
+│ Notes            │ C · …                     │ D · …                     │
+│ [Enregistrer]    │ note 1 2 3 4              │ note 1 2 3 4              │
+└──────────────────┴───────────────────────────┴───────────────────────────┘
+```
+
+- **Résultats** : ceux de la séance choisie pour l'étape, dans l'ordre étude, essais réussis (du plus ancien au plus
+  récent), fichiers ajoutés du même rôle ; un essai n'apparaît que s'il a son propre résultat. Les quatre premiers
+  sont cochés ; on en coche 2 à 4.
+- **Volumes reconstruits** ou **Segmentations** (la segmentation sur le volume de son origine, avec le réglage de
+  superposition habituel).
+- Les vues partagent le curseur ; le zoom et le déplacement de la vue survolée sont repris par les autres.
+- **Aveugle** : les noms sont masqués et l'ordre tiré au hasard (graine affichée, « nouveau tirage ») ; les vues
+  s'appellent A, B, C, D.
+- **Notes** de 1 (mauvais) à 4 (très bon) sous chaque vue ; « Enregistrer les notes », actif quand chaque vue est
+  notée, les ajoute à `derivatives/guioxide/comparaisons.tsv` ([donnees.md](donnees.md)) et révèle les résultats.
+  Rien n'est écrit pour un jeu libre.
+- Une planche de la comparaison s'enregistre avec la capture de la fenêtre (`Ctrl/Cmd + Maj + S`).
 
 ## Gabarit commun aux onglets 1 à 4
 
