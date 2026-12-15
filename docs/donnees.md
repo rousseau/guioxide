@@ -168,7 +168,7 @@ BIDS : `<travail>/<jeu>/bids/`.
 
 | Élément | Contenu | Statut |
 |---|---|---|
-| `sub-<jeu>/ses-<âge>/anat/sub-<jeu>_ses-<âge>_T2w.nii.gz` | un atlas spatio-temporel = **un participant**, une session par âge ; participants `crl`, `macaqueonprc`, `macaquerhesus`, `furetohsu`, … | **existant** (gyroxide `4ea4a1a`, `tools/bench.py`) |
+| `sub-<jeu>/ses-<âge>/anat/sub-<jeu>_ses-<âge>_T2w.nii.gz` | un atlas spatio-temporel = **un participant**, une session par âge ; participants `crl`, `macaqueonprc`, `macaquerhesus`, … | **existant** (gyroxide `4ea4a1a`, `tools/bench.py`) ; furet (`furetohsu`) avec la PR gyroxide #32 |
 | `derivatives/medx-bounti/…/sub-<jeu>_ses-<âge>_desc-bounti_dseg.nii.gz` | labels de l'atlas convertis vers BOUNTI-19 (table du manifeste) ; hémisphères séparés par le plan médian quand l'atlas ne les distingue pas | **existant** (même commit) |
 | `<âge>` | âge dans **l'unité du jeu** : `SG` (semaines de gestation), `JG` (jours de gestation), `JPN` (jours postnatals) ; unité dans le manifeste (`temps.unite`) | **existant** |
 | `participants.tsv` (colonne `species`), `sub-<jeu>/sub-<jeu>_sessions.tsv` (colonnes `session_id`, `age`, `age_unit`) | permet à guioxide d'afficher l'âge et l'espèce sans lire le manifeste | **à adapter** (absents aujourd'hui) |
