@@ -16,7 +16,7 @@ use guioxide_data::{
 };
 
 /// Version du contrat que ce test vérifie : celle de `docs/donnees.md` (« Version du contrat »).
-const VERSION_CONTRAT: &str = "1.0";
+const VERSION_CONTRAT: &str = "1.1";
 
 fn jeu() -> PathBuf {
     let chemin = std::env::var_os("GUIOXIDE_JEU").expect("GUIOXIDE_JEU : racine BIDS du jeu de test fantôme");

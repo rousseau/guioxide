@@ -4,7 +4,7 @@ Ce document fixe **ce que chaque outil écrit et ce que guioxide lit** : chemins
 formats, repères. C'est le seul couplage entre les quatre dépôts. Une modification ici se
 fait par PR, relue côté outil et côté guioxide.
 
-**Version du contrat : 1.0** (10 novembre 2026). Elle monte (1.1, 2.0…) quand un fichier « existant » change de nom,
+**Version du contrat : 1.1** (15 décembre 2026 ; 1.0 du 10 novembre 2026). Elle monte (1.1, 2.0…) quand un fichier « existant » change de nom,
 de colonne ou de sens ; le test `crates/guioxide-bids/tests/contrat.rs` la vérifie contre ce texte et lit chaque fichier
 « existant » sur le jeu de test fantôme (`scripts/jeu-test/`).
 
@@ -155,6 +155,67 @@ gyroxide/sub-X/ses-Y/anat/run-<label>/
 
 Les traces NPY de validation (`--trace-every`) restent hors contrat : outil de développement,
 non lu par guioxide.
+
+## 4 bis · Benchmark, atlas et ajustement — gyroxide
+
+Ajouté en 1.1 (E150, 15 décembre 2026). Rien de ce qui existait en 1.0 ne change. Ce qui suit n'est pas encore lu par
+guioxide. La vue Benchmark (E154) lira la partie « existant », et la vue Ajustement (E152) lira la partie « proposé ».
+
+### Atlas et jeux du benchmark (`gyroxide bench`, étape `bids`)
+
+Chaque jeu du benchmark (manifeste `benchmarks/<jeu>.toml` de gyroxide, spécification `docs/benchmark.md`) devient un jeu
+BIDS : `<travail>/<jeu>/bids/`.
+
+| Élément | Contenu | Statut |
+|---|---|---|
+| `sub-<jeu>/ses-<âge>/anat/sub-<jeu>_ses-<âge>_T2w.nii.gz` | un atlas spatio-temporel = **un participant**, une session par âge ; participants `crl`, `macaqueonprc`, `macaquerhesus`, `furetohsu`, … | **existant** (gyroxide `4ea4a1a`, `tools/bench.py`) |
+| `derivatives/medx-bounti/…/sub-<jeu>_ses-<âge>_desc-bounti_dseg.nii.gz` | labels de l'atlas convertis vers BOUNTI-19 (table du manifeste) ; hémisphères séparés par le plan médian quand l'atlas ne les distingue pas | **existant** (même commit) |
+| `<âge>` | âge dans **l'unité du jeu** : `SG` (semaines de gestation), `JG` (jours de gestation), `JPN` (jours postnatals) ; unité dans le manifeste (`temps.unite`) | **existant** |
+| `participants.tsv` (colonne `species`), `sub-<jeu>/sub-<jeu>_sessions.tsv` (colonnes `session_id`, `age`, `age_unit`) | permet à guioxide d'afficher l'âge et l'espèce sans lire le manifeste | **à adapter** (absents aujourd'hui) |
+| `dataset_description.json` du jeu | nom du jeu, source de l'atlas, licence | **à adapter** |
+
+Profil guioxide : un profil `atlas` (colonne d'âge `age`, unité lue dans `age_unit`), à créer avec E154.
+
+### Résultats du benchmark
+
+```
+<travail>/<jeu>/
+  provenance.json        SHA-256 de chaque fichier source et du manifeste, source Garage, commits gyroxide et surfoxide
+  mesures/*.json         un scorecard par âge (et bras), écrit par `gyroxide eval`
+  rapport.tsv            une ligne par jeu × âge × bras
+```
+
+| Élément | Contenu | Statut |
+|---|---|---|
+| `provenance.json` | voir ci-dessus | **existant** (gyroxide `4ea4a1a`, étape `fetch`) |
+| `mesures/*.json` (scorecard) | `{"label", "week" ou "age", "metrics": {…}, "inputs": {…}}` ; 37 grandeurs par âge ; `inputs` dépend de la machine et n'entre pas dans les comparaisons | **existant** (`gyroxide eval`, `tools/scorecard.py`) |
+| `rapport.tsv` | colonnes `jeu`, `unite`, `age`, `t` (temps normalisé du manifeste), `label` (bras : `measured`, `estimated`, `persistence`…), puis `dev_rigid_mm.s50.rms`, `dev_rigid_mm.vertex.rms`, `curvature_corr`, `fold_depth_mm.ratio`, `area_mm2.ratio`, `gi.ratio`, `folding_index.ratio`, `thickness_mm.ratio`, `diagnostics.n_inverted` | **existant** ; **à adapter** : valeur absente écrite vide au lieu de `n/a`, pas de `rapport.json` voisin (description, unité et sens de chaque colonne : `bas`, `un` ou `haut` comme dans `tools/scorecard_table.py`) |
+| `simulation.tsv`, `simulation.toml` | comparaison à l'atlas âge par âge (PR gyroxide #32), réglage du temps par espèce | **proposé** : forme encore mobile, à figer après le gel des résultats (16 janvier 2027) |
+
+### Ajustement (problème inverse) — proposé, figé après le 16 janvier 2027
+
+Aujourd'hui, l'ajustement écrit des fichiers libres : `eval.json` (`loss`, `reg`, `residual`, `cg_iterations`,
+`cg_residual`) et `deviation_mm.json` (`adjoint_week`), `log.tsv` (`eval`, `J`, `R`, `L<semaine>`…, `secondes`),
+`params_*.npz`, `depart.npz` (`tools/trajectory_fit.py`), et `fit.json` (`tools/fit_weekly.py`). Le contrat proposé les
+range comme un run :
+
+```
+gyroxide/sub-X/ses-Y/anat/fit-<label>/
+  fit.toml                 ligne de commande, poids de chaque terme, semaines, budget d'évaluations
+  status.json              même schéma qu'un run ; step = évaluation, total_steps = budget
+  evals.tsv                une ligne par évaluation
+  evals.json               description de chaque colonne d'evals.tsv
+  deviation.tsv            écart final : colonnes k, mode (absolute, rigid, shape), rms, p50, p95, max (mm)
+  sub-X_ses-Y_hemi-L_desc-fit_pial.surf.gii              surface à l'équilibre de la meilleure évaluation (RAS mm)
+  sub-X_ses-Y_hemi-L_desc-fit_deviation.shape.gii        écart signé par sommet à la surface observée (mm)
+  sub-X_ses-Y_hemi-L_desc-fit_growth.shape.gii           croissance ajustée par sommet
+```
+
+`evals.tsv` : colonnes **obligatoires** `eval` (entier), `J` (perte totale), `state` (`ok`, `rate` pour un équilibre non
+atteint, `nan`), `seconds` ; toutes les autres sont libres (un terme `L_<nom>`, la régularisation `R`, `grad_norm`,
+`residual`…), et guioxide trace chaque colonne numérique décrite dans `evals.json`
+(`{"<colonne>": {"Description", "Units", "Groupe": "terme" | "regularisation" | "diagnostic"}}`). Ainsi, la loss peut
+changer de termes sans toucher au contrat. Écriture côté gyroxide : E151, après la soumission de l'article.
 
 ## Déduction de l'état d'avancement (guioxide-bids)
 
