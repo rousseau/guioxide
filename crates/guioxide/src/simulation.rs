@@ -277,11 +277,7 @@ impl Simulation {
                 );
                 let objets: Vec<Objet3d> = statut
                     .and_then(Statut::pret)
-                    .map(|m| Objet3d {
-                        maillage: m.clone(),
-                        couleurs: self.couleurs[usize::from(k == 2)].clone(),
-                        visible: true,
-                    })
+                    .map(|m| Objet3d::new(m.clone(), self.couleurs[usize::from(k == 2)].clone()))
                     .into_iter()
                     .collect();
                 match (rendu, objets.is_empty()) {

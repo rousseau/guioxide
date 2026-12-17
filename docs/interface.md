@@ -172,7 +172,10 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   couleur ; superposition 2D : contours des maillages, ou segmentation source, ou rien.
 - **Centre** : trois coupes (contours = intersection maillage/plan) + grande vue 3D ;
   caméras prédéfinies (latérale, médiale, dorsale) ; curseur 2D ↔ 3D lié (clic sur un sommet
-  → curseur monde ; déplacement du curseur → marqueur sur la surface) ; capture d'écran.
+  → curseur monde ; déplacement du curseur → marqueur sur la surface) ; piale en verre (la
+  blanche se voit au travers) ; plan de coupe sagittal, coronal ou axial, position réglable,
+  côté gardé inversable (l'intérieur ouvert est assombri) ; légende du champ dans la vue ;
+  capture d'écran.
 - **Droite** : coloration (courbure, profondeur sulcale, épaisseur, uni) + barre de couleur ;
   contrôle du maillage (sommets, faces, caractéristique d'Euler, auto-intersections, aire,
   indice de gyrification, distance à la segmentation), lu dans `desc-surfqc.tsv`.
