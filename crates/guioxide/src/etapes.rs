@@ -337,6 +337,8 @@ pub struct Visualisation {
     simulation: Simulation,
     ulf: EcranUlf,
     comparer: crate::comparer::Comparer,
+    /// Tableau de vues liées : gardé d'une séance à l'autre du sujet.
+    tableau: crate::tableau::Tableau,
     /// Le prochain changement de session vient de [`Visualisation::rafraichir`] : garder le curseur.
     garder_curseur: bool,
 }
@@ -365,6 +367,7 @@ impl Visualisation {
             simulation: Simulation::default(),
             ulf: EcranUlf::default(),
             comparer: crate::comparer::Comparer::default(),
+            tableau: crate::tableau::Tableau::default(),
             garder_curseur: false,
         }
     }
@@ -456,6 +459,17 @@ impl Visualisation {
         self.reconstruction
             .ui(ui, &mut self.base, donnees, session, chemins, curseur);
     }
+    /// Tableau de vues 3D liées sur les séances d'un sujet.
+    pub fn tableau(
+        &mut self,
+        ui: &mut Ui,
+        seances: &[crate::tableau::SeanceTableau],
+        rendu: Option<&egui_wgpu::RenderState>,
+        curseur: &mut PointMonde,
+    ) {
+        self.tableau.ui(ui, &mut self.base, seances, rendu, curseur);
+    }
+
     pub fn surfaces(
         &mut self,
         ui: &mut Ui,

@@ -44,18 +44,25 @@ pub fn bornes(valeurs: &[f32]) -> (f32, f32) {
 
 /// Couleurs d'un champ : séquentielle entre `bornes`, ou divergente symétrique autour de 0.
 pub fn colorer(valeurs: &[f32], divergent: bool) -> (Vec<[u8; 3]>, (f32, f32)) {
-    let (a, b) = bornes(valeurs);
-    let (bas, haut) = if divergent {
+    let (bas, haut) = echelle(bornes(valeurs), divergent);
+    (colorer_entre(valeurs, (bas, haut), divergent), (bas, haut))
+}
+
+/// Échelle d'affichage à partir de bornes robustes : telles quelles, ou symétriques autour de 0 si divergente.
+pub fn echelle((a, b): (f32, f32), divergent: bool) -> (f32, f32) {
+    if divergent {
         let m = a.abs().max(b.abs());
         (-m, m)
     } else {
         (a, b)
-    };
+    }
+}
+
+/// Couleurs d'un champ entre des bornes données (échelle commune à plusieurs vues).
+pub fn colorer_entre(valeurs: &[f32], (bas, haut): (f32, f32), divergent: bool) -> Vec<[u8; 3]> {
     let palette = if divergent { divergente } else { sequentielle };
-    (
-        valeurs.iter().map(|&v| palette((v - bas) / (haut - bas))).collect(),
-        (bas, haut),
-    )
+    let etendue = if haut > bas { haut - bas } else { 1.0 };
+    valeurs.iter().map(|&v| palette((v - bas) / etendue)).collect()
 }
 
 #[cfg(test)]
@@ -76,5 +83,20 @@ mod tests {
         let (c, (bas, haut)) = colorer(&[-1.0, 0.0, 2.0], true);
         assert_eq!((bas, haut), (-2.0, 2.0));
         assert_eq!(c[1], divergente(0.5));
+    }
+
+    #[test]
+    fn echelle_commune_entre_bornes_donnees() {
+        // Même valeur, même couleur, quelle que soit l'étendue propre du champ.
+        let a = colorer_entre(&[0.0, 1.0], (0.0, 2.0), false);
+        let b = colorer_entre(&[1.0, 2.0], (0.0, 2.0), false);
+        assert_eq!(a[1], b[0]);
+        assert_eq!(b[1], sequentielle(1.0));
+        assert_eq!(echelle((-1.0, 3.0), true), (-3.0, 3.0));
+        assert_eq!(
+            colorer_entre(&[5.0], (1.0, 1.0), true),
+            [divergente(1.0)],
+            "étendue nulle sans division par 0"
+        );
     }
 }

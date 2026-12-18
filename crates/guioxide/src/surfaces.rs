@@ -17,7 +17,7 @@ use guioxide_view::vue3d::{Legende, Objet3d, PlanCoupe, Vue3d, VuePredefinie};
 use crate::etapes::{Base, Statut, icone_statut, message_central, panneau_curseur};
 
 /// Surfaces du contrat, dans l'ordre d'affichage, avec leur couleur par défaut.
-const TYPES: [(&str, &str, [u8; 3]); 3] = [
+pub(crate) const TYPES: [(&str, &str, [u8; 3]); 3] = [
     ("white", "blanche", [0x7F, 0xB3, 0xE6]),
     ("pial", "piale", [0xF2, 0xD0, 0x4B]),
     ("midthickness", "médiane", [0x7F, 0xE6, 0xA0]),
@@ -31,8 +31,8 @@ enum Superposition {
     Rien,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Coloration {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Coloration {
     Uni,
     Courbure,
     Profondeur,
@@ -41,7 +41,14 @@ enum Coloration {
 
 impl Coloration {
     /// Nom du champ (`<prefixe>_hemi-X_<champ>.shape.gii`) et palette divergente ou non.
-    fn champ(self) -> Option<(&'static str, bool)> {
+    pub(crate) const TOUTES: [Coloration; 4] = [
+        Coloration::Uni,
+        Coloration::Courbure,
+        Coloration::Profondeur,
+        Coloration::Epaisseur,
+    ];
+
+    pub(crate) fn champ(self) -> Option<(&'static str, bool)> {
         match self {
             Coloration::Uni => None,
             Coloration::Courbure => Some(("curv", true)),
@@ -50,7 +57,7 @@ impl Coloration {
         }
     }
 
-    fn libelle(self) -> &'static str {
+    pub(crate) fn libelle(self) -> &'static str {
         match self {
             Coloration::Uni => "uni",
             Coloration::Courbure => "courbure",
@@ -373,26 +380,13 @@ impl Surfaces {
                 ui.checkbox(&mut self.piale_en_verre, "piale en verre")
                     .on_hover_text("Surfaces piales translucides : la blanche se voit au travers");
                 ui.separator();
-                egui::ComboBox::from_id_salt("surfaces_coupe")
-                    .selected_text(match self.coupe {
-                        None => "sans coupe",
-                        Some(0) => "coupe sagittale",
-                        Some(1) => "coupe coronale",
-                        _ => "coupe axiale",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.coupe, None, "sans coupe");
-                        ui.selectable_value(&mut self.coupe, Some(0), "coupe sagittale");
-                        ui.selectable_value(&mut self.coupe, Some(1), "coupe coronale");
-                        ui.selectable_value(&mut self.coupe, Some(2), "coupe axiale");
-                    });
-                if self.coupe.is_some() {
-                    ui.spacing_mut().slider_width = 70.0;
-                    ui.add(egui::Slider::new(&mut self.coupe_position, 0.0..=1.0).show_value(false))
-                        .on_hover_text("Position du plan dans la boîte des surfaces");
-                    ui.toggle_value(&mut self.coupe_inverse, "↔")
-                        .on_hover_text("Garder l'autre côté du plan");
-                }
+                controle_coupe(
+                    ui,
+                    "surfaces_coupe",
+                    &mut self.coupe,
+                    &mut self.coupe_position,
+                    &mut self.coupe_inverse,
+                );
             });
             self.vue3d.plan = self
                 .coupe
@@ -524,12 +518,36 @@ impl Surfaces {
 }
 
 /// Barre de couleur horizontale avec ses bornes.
+/// Choix du plan de coupe 3D : axe, position dans la boîte, côté gardé.
+pub(crate) fn controle_coupe(ui: &mut Ui, id: &str, coupe: &mut Option<usize>, position: &mut f32, inverse: &mut bool) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(match coupe {
+            None => "sans coupe",
+            Some(0) => "coupe sagittale",
+            Some(1) => "coupe coronale",
+            _ => "coupe axiale",
+        })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(coupe, None, "sans coupe");
+            ui.selectable_value(coupe, Some(0), "coupe sagittale");
+            ui.selectable_value(coupe, Some(1), "coupe coronale");
+            ui.selectable_value(coupe, Some(2), "coupe axiale");
+        });
+    if coupe.is_some() {
+        ui.spacing_mut().slider_width = 70.0;
+        ui.add(egui::Slider::new(position, 0.0..=1.0).show_value(false))
+            .on_hover_text("Position du plan dans la boîte des surfaces");
+        ui.toggle_value(inverse, "↔")
+            .on_hover_text("Garder l'autre côté du plan");
+    }
+}
+
 /// Opacité des surfaces en verre.
-const OPACITE_VERRE: f32 = 0.25;
+pub(crate) const OPACITE_VERRE: f32 = 0.25;
 
 /// Plan perpendiculaire à l'axe `axe`, à la fraction `position` de la boîte des objets visibles ; garde le côté des
 /// coordonnées basses (hautes si `inverse`).
-fn plan_de_coupe(objets: &[Objet3d], axe: usize, position: f32, inverse: bool) -> Option<PlanCoupe> {
+pub(crate) fn plan_de_coupe(objets: &[Objet3d], axe: usize, position: f32, inverse: bool) -> Option<PlanCoupe> {
     let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
     for o in objets.iter().filter(|o| o.visible && !o.maillage.sommets.is_empty()) {
         let (a, b) = o.maillage.boite();
