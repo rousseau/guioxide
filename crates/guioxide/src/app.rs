@@ -8,6 +8,7 @@ use guioxide_geom::PointMonde;
 use guioxide_profil::{Espace, Profil, SortieUlf, Vue};
 use guioxide_view::{pastille_etat, polices, theme};
 
+use crate::benchmark::{self, EcranBenchmark};
 use crate::calculs::{self as calc, Calculs, Contexte};
 use crate::capture::Capture;
 use crate::dialogue::Dialogue;
@@ -30,6 +31,7 @@ const CLE_DUREES: &str = "calculs_durees";
 enum Choix {
     Jeu,
     Capture,
+    Benchmark,
 }
 
 /// Un onglet : l'écran d'ouverture ou une étape de la barre du profil, désignée par la vue qui la montre.
@@ -41,6 +43,8 @@ pub enum Onglet {
     Comparer,
     /// Espace Cohorte : revue d'une étape, séance après séance.
     Cohorte,
+    /// Benchmark de gyroxide (espace Simuler) : indépendant de la séance choisie.
+    Benchmark,
 }
 
 pub struct Application {
@@ -94,6 +98,8 @@ pub struct Application {
     import: Import,
     /// Calculs de la session choisie (barre d'étapes), chaîne lancée, journal.
     calculs: Calculs,
+    /// Benchmark de gyroxide ouvert (onglet Benchmark de Simuler).
+    benchmark: EcranBenchmark,
 }
 
 /// Options de la ligne de commande.
@@ -165,6 +171,7 @@ impl Application {
             dialogue: None,
             import: Import::default(),
             calculs: Calculs::default(),
+            benchmark: EcranBenchmark::default(),
         };
         if let Some(s) = cc.storage {
             let libre: Option<String> = eframe::get_value(s, CLE_LIBRE);
@@ -196,6 +203,7 @@ impl Application {
     /// plusieurs, ils font un nouveau jeu libre.
     fn ouvrir_chemins(&mut self, ctx: &egui::Context, chemins: Vec<PathBuf>) {
         match &chemins[..] {
+            [un] if guioxide_data::est_benchmark(un) => self.ouvrir_benchmark(un),
             [un] if ouvrable(un) => self.ouvrir(ctx, un.clone(), Sortie::Etude),
             _ => self.jeu_libre(Ajouts::default(), &chemins),
         }
@@ -326,6 +334,47 @@ impl Application {
         self.profil = profil;
     }
 
+    /// Ouvre un dossier de benchmark de gyroxide dans l'onglet Benchmark.
+    fn ouvrir_benchmark(&mut self, dossier: &std::path::Path) {
+        self.benchmark.ouvrir(dossier);
+        self.onglet = Onglet::Benchmark;
+    }
+
+    fn action_benchmark(&mut self, ctx: &egui::Context, action: benchmark::Action) {
+        match action {
+            benchmark::Action::Choisir => {
+                if self.dialogue.is_none() {
+                    self.dialogue = Some((
+                        Dialogue::dossier(ctx, "Ouvrir un dossier de benchmark de gyroxide"),
+                        Choix::Benchmark,
+                    ));
+                }
+            }
+            benchmark::Action::OuvrirSession { bids, session } => {
+                // Atlas : on montre d'abord ses surfaces (étape du profil qui les affiche), sinon l'écran d'ouverture.
+                let surfaces = self.profil.numero(Vue::Surfaces);
+                let deja = self.ouvert.as_ref().filter(|o| !o.libre).and_then(|o| {
+                    let meme = guioxide_bids::trouver_racine(&bids).is_ok_and(|r| r == o.jeu.racine);
+                    meme.then(|| o.lignes.iter().position(|l| o.libelle(l).contains(&session)))
+                        .flatten()
+                });
+                match deja {
+                    Some(i) => {
+                        self.selection = Some(i);
+                        self.onglet = surfaces
+                            .and_then(|n| self.profil.etape(n))
+                            .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue));
+                    }
+                    None => {
+                        self.session_initiale = Some(session);
+                        self.onglet_initial = surfaces;
+                        self.ouvrir(ctx, bids, Sortie::Etude);
+                    }
+                }
+            }
+        }
+    }
+
     fn choisir_dossier(&mut self, ctx: &egui::Context) {
         if self.dialogue.is_none() {
             self.dialogue = Some((Dialogue::dossier(ctx, "Ouvrir un jeu BIDS"), Choix::Jeu));
@@ -345,6 +394,7 @@ impl Application {
         };
         match choix {
             Choix::Jeu => self.ouvrir(ctx, chemin, Sortie::Etude),
+            Choix::Benchmark => self.ouvrir_benchmark(&chemin),
             Choix::Capture => {
                 if self.capture.is_none() {
                     self.capture = Some(Capture::new(chemin, false, false));
@@ -521,6 +571,7 @@ impl Application {
             Onglet::Vue(vue) => vue.espace(),
             Onglet::Comparer => Espace::Comparer,
             Onglet::Cohorte => Espace::Cohorte,
+            Onglet::Benchmark => Espace::Simuler,
         }
     }
 
@@ -734,7 +785,7 @@ impl Application {
     fn barre_pied(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let outil = match self.onglet {
-                Onglet::Ouverture | Onglet::Comparer | Onglet::Cohorte => {
+                Onglet::Ouverture | Onglet::Comparer | Onglet::Cohorte | Onglet::Benchmark => {
                     concat!("guioxide ", env!("CARGO_PKG_VERSION"))
                 }
                 Onglet::Vue(vue) => self
@@ -1049,6 +1100,11 @@ impl eframe::App for Application {
             Onglet::Vue(vue) => self.ecran_etape(ui, vue),
             Onglet::Comparer => self.ecran_comparer(ui),
             Onglet::Cohorte => self.ecran_cohorte(ui),
+            Onglet::Benchmark => {
+                if let Some(action) = self.benchmark.ui(ui) {
+                    self.action_benchmark(&ctx, action);
+                }
+            }
         }
         // Une validation enregistrée met à jour la ligne du tableau des sessions.
         if let Some(qc) = self.visualisation.validation_modifiee()
@@ -1324,5 +1380,10 @@ fn etapes(
                     }
                 });
             });
+    }
+    if espace == Espace::Simuler {
+        ui.separator();
+        ui.selectable_value(onglet, Onglet::Benchmark, "Benchmark")
+            .on_hover_text("jeux du benchmark de gyroxide côte à côte (atlas dHCP, CRL, macaque, furet…)");
     }
 }

@@ -7,11 +7,13 @@
 //! - surfaces et champs GIfTI, lus par `surfoxide-io`, topologie et aire par `surfoxide-core` ;
 //! - qualité, mouvement par coupe et étiquettes, lus et calculés par `medoxide_core::sorties` ;
 //! - runs de gyroxide (`status.json`, `sequence.tsv`), lus par `gyroxide-io` ;
+//! - benchmark de gyroxide (`rapport.tsv`, `provenance.json` de chaque jeu) ;
 //! - tableaux TSV génériques pour l'indexation BIDS (`participants.tsv`, `sessions.tsv`) ;
 //! - [`Chargeur`] : lecture sur des fils d'arrière-plan, avec un cache évincé par taille.
 //!
 //! Aucune dépendance graphique.
 
+mod benchmark;
 mod chargeur;
 mod etiquettes;
 mod gifti;
@@ -24,6 +26,7 @@ use std::sync::Arc;
 
 use guioxide_geom::{Affine, Volume};
 
+pub use benchmark::{JeuBenchmark, LigneBenchmark, Mesure, Sens, est_benchmark, lire_benchmark, lire_jeu_benchmark};
 pub use chargeur::{Chargeur, Etat};
 pub use etiquettes::{Etiquette, TableEtiquettes, couleur_par_defaut};
 pub use gifti::{Maillage, SurfQc, lire_champ, lire_controle_surfaces, lire_surface};

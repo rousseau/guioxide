@@ -274,11 +274,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let objets: Vec<Objet3d> = ["L", "R"]
             .iter()
             .filter_map(|h| lire_surface(&chemins.surface("pial", Some(h))).ok())
-            .map(|maillage| Objet3d {
-                maillage: Arc::new(maillage),
-                couleurs: Arc::new(vec![[0xC8, 0xC2, 0xB8]]),
-                visible: true,
-            })
+            .map(|maillage| Objet3d::new(Arc::new(maillage), Arc::new(vec![[0xC8, 0xC2, 0xB8]])))
             .collect();
         if objets.is_empty() {
             eprintln!("rotation 3D ignorée : pas de surface piale dans la séance");

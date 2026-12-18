@@ -5,8 +5,11 @@
 //!          [--session <texte>] [--capture <fichier.png>]
 //! guioxide <pile.nii.gz>…
 //! guioxide <fichier ou dossier>…   [--ajouter <chemin>]…
+//! guioxide <dossier de benchmark de gyroxide>
 //! ```
 //!
+//! - un dossier de `gyroxide bench` (un jeu avec `rapport.tsv`, ou le dossier de travail qui en contient) : onglet
+//!   Benchmark de l'espace Simuler ;
 //! - `--calculs` : ouvre le journal des calculs ;
 //! - des piles NIfTI à la place du jeu : fenêtre « Nouvelle séance » ouverte avec ces piles ;
 //! - plusieurs chemins, ou un chemin hors d'un jeu BIDS (fichiers de tout type, dossier de sortie d'un outil) : jeu
@@ -22,6 +25,7 @@
 
 mod ajouts;
 mod app;
+mod benchmark;
 mod calculs;
 mod capture;
 mod chaine;
@@ -45,6 +49,7 @@ use guioxide_profil::Profil;
 const USAGE: &str = "usage : guioxide [chemin] [--profil <id|fichier.toml>] [--onglet 1-9] [--session <texte>] \
                      [--capture <fichier.png>]
         guioxide <pile.nii.gz>…   (nouvelle séance à partir de ces piles)
+        guioxide <dossier de gyroxide bench>   (onglet Benchmark)
         guioxide <fichier ou dossier>…   (jeu libre)   ;   --ajouter <chemin> : ajout à la séance ouverte
         --essai <dossier> : afficher cet essai de la séance (derivatives/guioxide/…/essais/…)
         profils intégrés : foetal (défaut des jeux BIDS), ulf (dossier de sortie de medx ulf)";

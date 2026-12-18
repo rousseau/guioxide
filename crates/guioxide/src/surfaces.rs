@@ -12,7 +12,7 @@ use guioxide_geom::{Orientation, PointMonde};
 use guioxide_view::coupe::{Couche, Rendu, Surface, TypeVue, VueCoupe};
 use guioxide_view::palettes::{colorer, divergente, sequentielle};
 use guioxide_view::theme;
-use guioxide_view::vue3d::{Objet3d, Vue3d, VuePredefinie};
+use guioxide_view::vue3d::{Legende, Objet3d, PlanCoupe, Vue3d, VuePredefinie};
 
 use crate::etapes::{Base, Statut, icone_statut, message_central, panneau_curseur};
 
@@ -82,6 +82,12 @@ pub struct Surfaces {
     vue3d: Vue3d,
     /// Hémisphère des vues prédéfinies.
     gauche: bool,
+    /// Surfaces piales en verre (contexte translucide autour de la blanche).
+    piale_en_verre: bool,
+    /// Plan de coupe 3D : axe (0 sagittal, 1 coronal, 2 axial), position dans la boîte (0 à 1), sens.
+    coupe: Option<usize>,
+    coupe_position: f32,
+    coupe_inverse: bool,
     fenetre: Option<(f32, f32)>,
     /// Couleurs par sommet, par (maillage, champ) : recalculées seulement quand l'un change.
     couleurs: BTreeMap<(usize, usize), Coloree>,
@@ -111,6 +117,10 @@ impl Default for Surfaces {
             vues: Orientation::TOUTES.map(|o| VueCoupe::new(TypeVue::Alignee(o))),
             vue3d: Vue3d::default(),
             gauche: true,
+            piale_en_verre: false,
+            coupe: None,
+            coupe_position: 0.5,
+            coupe_inverse: false,
             fenetre: None,
             couleurs: BTreeMap::new(),
             unies: BTreeMap::new(),
@@ -207,10 +217,14 @@ impl Surfaces {
                     .or_insert_with(|| Arc::new(vec![ligne.couleur]))
                     .clone(),
             };
-            objets.push(Objet3d {
-                maillage: m.clone(),
-                couleurs,
+            let objet = Objet3d {
                 visible: ligne.visible,
+                ..Objet3d::new(m.clone(), couleurs)
+            };
+            objets.push(if self.piale_en_verre && ligne.nom == "pial" {
+                objet.en_verre(OPACITE_VERRE)
+            } else {
+                objet
             });
         }
         let mut couches = Vec::new();
@@ -355,6 +369,38 @@ impl Surfaces {
                 if ui.button("recadrer").clicked() {
                     self.vue3d.recadrer();
                 }
+                ui.separator();
+                ui.checkbox(&mut self.piale_en_verre, "piale en verre")
+                    .on_hover_text("Surfaces piales translucides : la blanche se voit au travers");
+                ui.separator();
+                egui::ComboBox::from_id_salt("surfaces_coupe")
+                    .selected_text(match self.coupe {
+                        None => "sans coupe",
+                        Some(0) => "coupe sagittale",
+                        Some(1) => "coupe coronale",
+                        _ => "coupe axiale",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.coupe, None, "sans coupe");
+                        ui.selectable_value(&mut self.coupe, Some(0), "coupe sagittale");
+                        ui.selectable_value(&mut self.coupe, Some(1), "coupe coronale");
+                        ui.selectable_value(&mut self.coupe, Some(2), "coupe axiale");
+                    });
+                if self.coupe.is_some() {
+                    ui.spacing_mut().slider_width = 70.0;
+                    ui.add(egui::Slider::new(&mut self.coupe_position, 0.0..=1.0).show_value(false))
+                        .on_hover_text("Position du plan dans la boîte des surfaces");
+                    ui.toggle_value(&mut self.coupe_inverse, "↔")
+                        .on_hover_text("Garder l'autre côté du plan");
+                }
+            });
+            self.vue3d.plan = self
+                .coupe
+                .and_then(|axe| plan_de_coupe(&objets, axe, self.coupe_position, self.coupe_inverse));
+            self.vue3d.legende = echelle.map(|(bornes, divergente)| Legende {
+                titre: self.coloration.libelle().to_string(),
+                bornes,
+                divergente,
             });
             let rect3d = egui::Rect::from_min_max(egui::pos2(zone.left(), barre.bottom() + 2.0), zone.max);
             match rendu {
@@ -478,6 +524,30 @@ impl Surfaces {
 }
 
 /// Barre de couleur horizontale avec ses bornes.
+/// Opacité des surfaces en verre.
+const OPACITE_VERRE: f32 = 0.25;
+
+/// Plan perpendiculaire à l'axe `axe`, à la fraction `position` de la boîte des objets visibles ; garde le côté des
+/// coordonnées basses (hautes si `inverse`).
+fn plan_de_coupe(objets: &[Objet3d], axe: usize, position: f32, inverse: bool) -> Option<PlanCoupe> {
+    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for o in objets.iter().filter(|o| o.visible && !o.maillage.sommets.is_empty()) {
+        let (a, b) = o.maillage.boite();
+        for c in 0..3 {
+            min[c] = min[c].min(a[c]);
+            max[c] = max[c].max(b[c]);
+        }
+    }
+    if !min[axe].is_finite() {
+        return None;
+    }
+    let mut normale = [0.0; 3];
+    normale[axe] = if inverse { -1.0 } else { 1.0 };
+    let mut point = min;
+    point[axe] = min[axe] + position * (max[axe] - min[axe]);
+    Some(PlanCoupe::par_point(normale, point))
+}
+
 fn barre_de_couleur(ui: &mut Ui, bas: f32, haut: f32, divergent: bool) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(240.0), 14.0), egui::Sense::hover());
     let n = 64;
