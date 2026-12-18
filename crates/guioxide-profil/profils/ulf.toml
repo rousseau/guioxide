@@ -9,6 +9,9 @@ description = "Séance Spinloop reconstruite par medx ulf : étape 1 par plan, r
 donnees = "sortie-medx-ulf"
 contrastes = []
 
+# Motifs proposés à la validation (touches 1 à 9 dans l'espace Cohorte), notés dans desc-qc.json et qc.tsv.
+motifs = ["bruit", "distorsion", "mouvement", "repliement", "champ coupé", "super-résolution floue"]
+
 [[etapes]]
 vue = "acquisition-ulf"
 nom = "Acquisition"

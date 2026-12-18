@@ -29,6 +29,7 @@ mod benchmark;
 mod calculs;
 mod capture;
 mod chaine;
+mod cohorte;
 mod comparer;
 mod dialogue;
 mod essais;
