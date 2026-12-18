@@ -147,7 +147,8 @@ contrat).
       notes dans `comparaisons.tsv`, planche par la capture de la fenêtre.
 - [ ] Comparer, suite : planche sujets × résultats sur plusieurs séances (avec Cohorte), autres étapes (masques,
       surfaces).
-- [ ] Cohorte : file de revue d'une étape au clavier, ordre aléatoire à graine notée, `desc-qc.json` v2 et `qc.tsv`.
+- [x] Cohorte : file de revue d'une étape au clavier, ordre aléatoire à graine notée, motifs du profil dans
+      `desc-qc.json` et journal `qc.tsv`.
 
 ## Plus tard
 
