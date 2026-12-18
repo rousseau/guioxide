@@ -1,7 +1,11 @@
 //! Vue 3D des maillages : rendu wgpu dans une texture propre (couleur et profondeur, anticrénelage 4×), affichée
 //! comme une image egui. Caméra orbitale autour d'une cible ; clic sur la surface → curseur monde.
 //!
-//! Le rendu n'est refait que si la caméra, la taille ou les objets changent.
+//! Chaque objet est opaque ou en verre (opacité < 1 : contour renforcé, comme un contexte anatomique translucide), et
+//! peut être soumis à un plan de coupe. Les objets opaques sont rendus d'abord ; les objets en verre ensuite, du plus
+//! lointain au plus proche, faces arrière puis faces avant. L'intérieur d'un objet ouvert par la coupe est assombri.
+//!
+//! Le rendu n'est refait que si la caméra, la taille, le plan ou les objets changent.
 
 use std::sync::Arc;
 
@@ -11,7 +15,8 @@ use guioxide_data::Maillage;
 use guioxide_geom::PointMonde;
 use wgpu::util::DeviceExt;
 
-use crate::theme;
+pub use crate::geometrie3d::PlanCoupe;
+use crate::{palettes, theme};
 
 /// Champ de vision vertical.
 const CHAMP: f32 = 30.0 * std::f32::consts::PI / 180.0;
@@ -25,6 +30,44 @@ pub struct Objet3d {
     pub maillage: Arc<Maillage>,
     pub couleurs: Arc<Vec<[u8; 3]>>,
     pub visible: bool,
+    /// 1 : opaque ; en dessous, verre (le contour reste plus visible que le centre).
+    pub opacite: f32,
+    /// Soumis au plan de coupe de la vue, s'il y en a un.
+    pub coupe: bool,
+}
+
+impl Objet3d {
+    /// Objet visible, opaque, soumis à la coupe.
+    pub fn new(maillage: Arc<Maillage>, couleurs: Arc<Vec<[u8; 3]>>) -> Objet3d {
+        Objet3d {
+            maillage,
+            couleurs,
+            visible: true,
+            opacite: 1.0,
+            coupe: true,
+        }
+    }
+
+    /// Le même objet en verre, hors coupe : contexte translucide.
+    pub fn en_verre(self, opacite: f32) -> Objet3d {
+        Objet3d {
+            opacite: opacite.clamp(0.0, 1.0),
+            coupe: false,
+            ..self
+        }
+    }
+
+    fn transparent(&self) -> bool {
+        self.opacite < 1.0
+    }
+}
+
+/// Légende d'un champ, dessinée en bas à droite de la vue : titre, bornes et palette.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Legende {
+    pub titre: String,
+    pub bornes: (f32, f32),
+    pub divergente: bool,
 }
 
 /// Points de vue prédéfinis.
@@ -131,11 +174,16 @@ struct Cible {
 /// Rendu hors écran des maillages : n'a besoin que d'un `Device` et d'une `Queue` (utilisable sans fenêtre).
 pub struct Rendu3d {
     gpu: Gpu,
+    /// Plan de coupe appliqué aux objets qui l'acceptent.
+    pub plan: Option<PlanCoupe>,
 }
 
 impl Rendu3d {
     pub fn new(device: &wgpu::Device) -> Rendu3d {
-        Rendu3d { gpu: Gpu::new(device) }
+        Rendu3d {
+            gpu: Gpu::new(device),
+            plan: None,
+        }
     }
 
     /// Rend les objets visibles dans une texture `taille` (pixels, format RVBA sRGB) et la renvoie.
@@ -150,8 +198,8 @@ impl Rendu3d {
         let visibles: Vec<&Objet3d> = objets.iter().filter(|o| o.visible).collect();
         self.gpu.preparer_cible(device, taille);
         self.gpu.preparer_maillages(device, &visibles);
-        self.gpu
-            .rendre(device, queue, camera, &visibles, taille[0] as f32 / taille[1] as f32);
+        let aspect = taille[0] as f32 / taille[1] as f32;
+        self.gpu.rendre(device, queue, camera, self.plan, &visibles, aspect);
         &self.gpu.cible.as_ref().unwrap().resolue
     }
 
@@ -163,9 +211,16 @@ impl Rendu3d {
 }
 
 struct Gpu {
-    pipeline: wgpu::RenderPipeline,
+    opaque: wgpu::RenderPipeline,
+    /// Verre : faces arrière, puis faces avant (sans écriture de profondeur, mélange alpha).
+    verre: [wgpu::RenderPipeline; 2],
     uniformes: wgpu::Buffer,
     groupe: wgpu::BindGroup,
+    /// Paramètres par objet (opacité, coupe), un bloc aligné par objet, lus avec un décalage dynamique.
+    par_objet: wgpu::Buffer,
+    disposition_objet: wgpu::BindGroupLayout,
+    groupe_objet: wgpu::BindGroup,
+    capacite: usize,
     maillages: Vec<MaillageGpu>,
     cible: Option<Cible>,
 }
@@ -174,7 +229,8 @@ struct Gpu {
 struct CleRendu {
     camera: Camera,
     taille: [u32; 2],
-    objets: Vec<(usize, usize, bool)>,
+    plan: Option<PlanCoupe>,
+    objets: Vec<(usize, usize, bool, u32, bool)>,
 }
 
 /// Cadrage automatique : ce sur quoi la caméra a été cadrée, et la caméra obtenue.
@@ -188,6 +244,10 @@ struct Cadrage {
 #[derive(Default)]
 pub struct Vue3d {
     pub camera: Option<Camera>,
+    /// Plan de coupe appliqué aux objets qui l'acceptent.
+    pub plan: Option<PlanCoupe>,
+    /// Légende du champ affiché, en bas à droite.
+    pub legende: Option<Legende>,
     /// Dernier cadrage automatique : aspect de l'image, maillages cadrés et caméra obtenue. Tant que la caméra lui est
     /// égale (ni glissée, ni zoomée, ni tournée vers une vue prédéfinie), elle est recadrée quand l'aspect ou les
     /// maillages visibles changent.
@@ -258,6 +318,7 @@ impl Vue3d {
         let cle = CleRendu {
             camera,
             taille,
+            plan: self.plan,
             objets: objets
                 .iter()
                 .map(|o| {
@@ -265,6 +326,8 @@ impl Vue3d {
                         Arc::as_ptr(&o.maillage) as usize,
                         Arc::as_ptr(&o.couleurs) as usize,
                         o.visible,
+                        o.opacite.to_bits(),
+                        o.coupe,
                     )
                 })
                 .collect(),
@@ -272,7 +335,7 @@ impl Vue3d {
         if self.cle.as_ref() != Some(&cle) || gpu.cible.as_ref().is_none_or(|c| c.taille != taille) {
             gpu.preparer_cible(&rs.device, taille);
             gpu.preparer_maillages(&rs.device, &visibles);
-            gpu.rendre(&rs.device, &rs.queue, &camera, &visibles, aspect);
+            gpu.rendre(&rs.device, &rs.queue, &camera, self.plan, &visibles, aspect);
             self.cle = Some(cle);
         }
         // La texture résolue est enregistrée auprès d'egui ; remplacée quand la taille change.
@@ -297,7 +360,91 @@ impl Vue3d {
                 ui.painter().circle_stroke(ecran, 5.0, Stroke::new(2.0, theme::ACCENT));
             }
         }
+        if let Some(legende) = &self.legende {
+            peindre_legende(ui.painter(), rect, legende);
+        }
         reponse
+    }
+}
+
+/// Barre de couleur verticale dans le coin inférieur droit de `zone` : titre au-dessus, bornes à côté.
+pub fn peindre_legende(painter: &egui::Painter, zone: Rect, legende: &Legende) {
+    let (largeur, hauteur, marge) = (12.0, (zone.height() * 0.35).clamp(60.0, 180.0), 14.0);
+    let barre = Rect::from_min_size(
+        zone.max - Vec2::new(marge + largeur + 46.0, marge + hauteur),
+        Vec2::new(largeur, hauteur),
+    );
+    if !zone.contains_rect(barre) {
+        return;
+    }
+    let palette = if legende.divergente {
+        palettes::divergente
+    } else {
+        palettes::sequentielle
+    };
+    let mut maillage = egui::Mesh::default();
+    const PAS: usize = 32;
+    for i in 0..=PAS {
+        let t = i as f32 / PAS as f32;
+        let [r, g, b] = palette(t);
+        let y = barre.bottom() - t * barre.height();
+        let c = Color32::from_rgb(r, g, b);
+        maillage.colored_vertex(egui::pos2(barre.left(), y), c);
+        maillage.colored_vertex(egui::pos2(barre.right(), y), c);
+        if i > 0 {
+            let k = 2 * i as u32;
+            maillage.add_triangle(k - 2, k - 1, k);
+            maillage.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    painter.add(maillage);
+    painter.rect_stroke(
+        barre,
+        0.0,
+        Stroke::new(1.0, theme::TEXTE_SECONDAIRE),
+        egui::StrokeKind::Outside,
+    );
+    let police = egui::FontId::proportional(11.0);
+    let (bas, haut) = legende.bornes;
+    let mut graduations = vec![(0.0, bas), (1.0, haut)];
+    if legende.divergente {
+        graduations.push((0.5, (bas + haut) / 2.0));
+    }
+    for (t, v) in graduations {
+        let y = barre.bottom() - t * barre.height();
+        painter.text(
+            egui::pos2(barre.right() + 5.0, y),
+            egui::Align2::LEFT_CENTER,
+            format_valeur(v),
+            police.clone(),
+            theme::TEXTE,
+        );
+    }
+    painter.text(
+        egui::pos2(barre.right(), barre.top() - 6.0),
+        egui::Align2::RIGHT_BOTTOM,
+        &legende.titre,
+        police,
+        theme::TEXTE,
+    );
+}
+
+/// Valeur de graduation : trois chiffres significatifs, notation scientifique pour les très grands ou petits nombres,
+/// virgule décimale (comme le reste de l'interface).
+fn format_valeur(v: f32) -> String {
+    format_point(v).replace('.', ",")
+}
+
+fn format_point(v: f32) -> String {
+    let a = v.abs();
+    if a != 0.0 && !(1e-2..1e4).contains(&a) {
+        format!("{v:.2e}")
+    } else if a >= 100.0 {
+        format!("{v:.0}")
+    } else if a >= 10.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
     }
 }
 
@@ -421,28 +568,36 @@ pub fn normales(m: &Maillage) -> Vec<[f32; 3]> {
     n.into_iter().map(normaliser).collect()
 }
 
+/// Taille d'un bloc de paramètres par objet : alignement des décalages dynamiques exigé par tous les GPU.
+const BLOC_OBJET: usize = 256;
+
 impl Gpu {
     fn new(device: &wgpu::Device) -> Gpu {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("vue3d"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
+        let entree = |dynamique| wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: dynamique,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let disposition = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vue3d"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &[entree(false)],
+        });
+        let disposition_objet = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vue3d objet"),
+            entries: &[entree(true)],
         });
         let uniformes = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vue3d"),
-            size: 80,
+            size: TAILLE_UNIFORMES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -456,51 +611,98 @@ impl Gpu {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("vue3d"),
-            bind_group_layouts: &[Some(&disposition)],
+            bind_group_layouts: &[Some(&disposition), Some(&disposition_objet)],
             immediate_size: 0,
         });
         let attributs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("vue3d"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: TAILLE_SOMMET as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attributs,
-                })],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: PROFONDEUR,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: ECHANTILLONS,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = |faces: Option<wgpu::Face>, verre: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("vue3d"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: TAILLE_SOMMET as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attributs,
+                    })],
+                },
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: faces,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: PROFONDEUR,
+                    depth_write_enabled: Some(!verre),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: ECHANTILLONS,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: FORMAT,
+                        blend: verre.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let opaque = pipeline(None, false);
+        let verre = [
+            pipeline(Some(wgpu::Face::Front), true),
+            pipeline(Some(wgpu::Face::Back), true),
+        ];
+        let (par_objet, groupe_objet) = Gpu::blocs_objets(device, &disposition_objet, 8);
         Gpu {
-            pipeline,
+            opaque,
+            verre,
             uniformes,
             groupe,
+            par_objet,
+            disposition_objet,
+            groupe_objet,
+            capacite: 8,
             maillages: Vec::new(),
             cible: None,
         }
+    }
+
+    /// Tampon des paramètres par objet pour `capacite` objets, et son groupe de liaison (un bloc vu à la fois).
+    fn blocs_objets(
+        device: &wgpu::Device,
+        disposition: &wgpu::BindGroupLayout,
+        capacite: usize,
+    ) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let tampon = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vue3d objet"),
+            size: (capacite * BLOC_OBJET) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let groupe = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vue3d objet"),
+            layout: disposition,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &tampon,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(16),
+                }),
+            }],
+        });
+        (tampon, groupe)
     }
 
     fn preparer_cible(&mut self, device: &wgpu::Device, taille: [u32; 2]) {
@@ -580,15 +782,61 @@ impl Gpu {
         }
     }
 
-    fn rendre(&self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &Camera, objets: &[&Objet3d], aspect: f32) {
-        let Some(cible) = &self.cible else { return };
+    fn rendre(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &Camera,
+        plan: Option<PlanCoupe>,
+        objets: &[&Objet3d],
+        aspect: f32,
+    ) {
+        if self.cible.is_none() {
+            return;
+        }
         let matrice = camera.matrice(aspect);
         let (avant, _, _) = camera.axes();
+        let oeil = camera.oeil();
+        let (n, d) = plan.map_or(([0.0; 3], 0.0), |p| (p.normale, p.decalage));
         let mut uniformes: Vec<u8> = matrice.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
-        for v in [-avant[0], -avant[1], -avant[2], 0.0] {
+        let actif = if plan.is_some() { 1.0 } else { 0.0 };
+        for v in [
+            -avant[0], -avant[1], -avant[2], actif, n[0], n[1], n[2], d, oeil[0], oeil[1], oeil[2], 0.0,
+        ] {
             uniformes.extend_from_slice(&v.to_le_bytes());
         }
         queue.write_buffer(&self.uniformes, 0, &uniformes);
+
+        // Ordre de dessin : les opaques, puis le verre du plus lointain au plus proche.
+        let mut ordre: Vec<usize> = (0..objets.len()).filter(|&i| !objets[i].transparent()).collect();
+        let mut verre: Vec<(f32, usize)> = (0..objets.len())
+            .filter(|&i| objets[i].transparent())
+            .map(|i| {
+                let (a, b) = objets[i].maillage.boite();
+                let centre: [f32; 3] = std::array::from_fn(|c| (a[c] + b[c]) / 2.0);
+                (norme(difference(centre, oeil)), i)
+            })
+            .collect();
+        verre.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let premier_verre = ordre.len();
+        ordre.extend(verre.into_iter().map(|(_, i)| i));
+
+        if objets.len() > self.capacite {
+            self.capacite = objets.len().next_power_of_two();
+            (self.par_objet, self.groupe_objet) = Gpu::blocs_objets(device, &self.disposition_objet, self.capacite);
+        }
+        let mut blocs = vec![0u8; objets.len() * BLOC_OBJET];
+        for (i, o) in objets.iter().enumerate() {
+            let coupe = if o.coupe { 1.0f32 } else { 0.0 };
+            for (k, v) in [o.opacite, coupe].iter().enumerate() {
+                blocs[i * BLOC_OBJET + 4 * k..][..4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        if !blocs.is_empty() {
+            queue.write_buffer(&self.par_objet, 0, &blocs);
+        }
+
+        let cible = self.cible.as_ref().unwrap();
         let lineaire = |c: u8| (c as f64 / 255.0).powf(2.2);
         let fond = theme::FOND;
         let mut encodeur = device.create_command_encoder(&Default::default());
@@ -621,14 +869,24 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            passe.set_pipeline(&self.pipeline);
             passe.set_bind_group(0, &self.groupe, &[]);
-            for o in objets {
+            for (rang, &i) in ordre.iter().enumerate() {
+                let o = objets[i];
                 let cle = (Arc::as_ptr(&o.maillage) as usize, Arc::as_ptr(&o.couleurs) as usize);
-                if let Some(m) = self.maillages.iter().find(|m| m.cle == cle) {
-                    passe.set_vertex_buffer(0, m.sommets.slice(..));
-                    passe.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let Some(m) = self.maillages.iter().find(|m| m.cle == cle) else {
+                    continue;
+                };
+                passe.set_bind_group(1, &self.groupe_objet, &[(i * BLOC_OBJET) as u32]);
+                passe.set_vertex_buffer(0, m.sommets.slice(..));
+                passe.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+                if rang < premier_verre {
+                    passe.set_pipeline(&self.opaque);
                     passe.draw_indexed(0..m.nombre, 0, 0..1);
+                } else {
+                    for p in &self.verre {
+                        passe.set_pipeline(p);
+                        passe.draw_indexed(0..m.nombre, 0, 0..1);
+                    }
                 }
             }
         }
@@ -636,28 +894,53 @@ impl Gpu {
     }
 }
 
+/// Uniformes de la scène : matrice (16 × f32), lumière et indicateur de coupe, plan, œil (3 × 4 × f32).
+const TAILLE_UNIFORMES: u64 = 112;
+
 /// Position (3 × f32), normale (3 × f32), couleur (4 × u8).
 const TAILLE_SOMMET: usize = 28;
 
 const SHADER: &str = r#"
-struct Uniformes { vp: mat4x4<f32>, lumiere: vec4<f32> };
-@group(0) @binding(0) var<uniform> u: Uniformes;
+struct Scene { vp: mat4x4<f32>, lumiere: vec4<f32>, plan: vec4<f32>, oeil: vec4<f32> };
+struct Objet { opacite: f32, coupe: f32 };
+@group(0) @binding(0) var<uniform> u: Scene;
+@group(1) @binding(0) var<uniform> o: Objet;
 
 struct Entree { @location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2) c: vec4<f32> };
-struct Sortie { @builtin(position) pos: vec4<f32>, @location(0) n: vec3<f32>, @location(1) c: vec3<f32> };
+struct Sortie {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) n: vec3<f32>,
+    @location(1) c: vec3<f32>,
+    @location(2) p: vec3<f32>,
+};
 
 @vertex fn vs(e: Entree) -> Sortie {
     var s: Sortie;
     s.pos = u.vp * vec4<f32>(e.p, 1.0);
     s.n = e.n;
     s.c = pow(e.c.rgb, vec3<f32>(2.2));
+    s.p = e.p;
     return s;
 }
 
-// Éclairage frontal (lampe sur la caméra), deux faces, terme ambiant.
-@fragment fn fs(s: Sortie) -> @location(0) vec4<f32> {
+// Éclairage frontal (lampe sur la caméra), deux faces, terme ambiant. Coupe : les fragments devant le plan sont
+// écartés, et les faces arrière, visibles par l'ouverture, assombries. Verre : opacité renforcée sur le contour.
+@fragment fn fs(s: Sortie, @builtin(front_facing) avant: bool) -> @location(0) vec4<f32> {
+    let coupe = u.lumiere.w > 0.5 && o.coupe > 0.5;
+    if coupe && dot(u.plan.xyz, s.p) > u.plan.w {
+        discard;
+    }
     let d = abs(dot(normalize(s.n), u.lumiere.xyz));
-    return vec4<f32>(s.c * (0.2 + 0.8 * d), 1.0);
+    var c = s.c * (0.2 + 0.8 * d);
+    if coupe && !avant {
+        c = c * 0.45;
+    }
+    if o.opacite >= 1.0 {
+        return vec4<f32>(c, 1.0);
+    }
+    let bord = pow(1.0 - d, 3.0);
+    let a = clamp(o.opacite + (1.0 - o.opacite) * 0.7 * bord, 0.0, 1.0);
+    return vec4<f32>(c + vec3<f32>(0.15) * bord, a);
 }
 "#;
 
@@ -737,11 +1020,7 @@ mod tests {
 
     #[test]
     fn camera_recadree_tant_qu_elle_n_est_pas_touchee() {
-        let objet = Objet3d {
-            maillage: Arc::new(tetraedre()),
-            couleurs: Arc::new(vec![[255; 3]]),
-            visible: true,
-        };
+        let objet = Objet3d::new(Arc::new(tetraedre()), Arc::new(vec![[255; 3]]));
         let objets = [&objet];
         let mut vue = Vue3d::default();
         // Première image sur une mise en page transitoire (vue étroite), puis à sa taille (vue large).
@@ -783,11 +1062,7 @@ mod tests {
 
     #[test]
     fn rayon_touche_le_sommet_le_plus_proche_de_l_impact() {
-        let objet = Objet3d {
-            maillage: Arc::new(tetraedre()),
-            couleurs: Arc::new(vec![[255; 3]]),
-            visible: true,
-        };
+        let objet = Objet3d::new(Arc::new(tetraedre()), Arc::new(vec![[255; 3]]));
         // Rayon le long de −z, juste à côté du sommet (0, 0, 1) : il touche la face oblique près de ce sommet.
         let s = premier_sommet_touche(&[&objet], [0.05, 0.05, 5.0], [0.0, 0.0, -1.0]);
         assert_eq!(s, Some([0.0, 0.0, 1.0]));
@@ -795,6 +1070,21 @@ mod tests {
             premier_sommet_touche(&[&objet], [2.0, 2.0, 5.0], [0.0, 0.0, -1.0]),
             None
         );
+    }
+
+    #[test]
+    fn verre_hors_coupe_et_graduations_lisibles() {
+        let objet = Objet3d::new(Arc::new(tetraedre()), Arc::new(vec![[255; 3]]));
+        assert!(!objet.transparent() && objet.coupe);
+        let verre = objet.en_verre(1.7);
+        assert_eq!(verre.opacite, 1.0, "opacité bornée à [0, 1]");
+        let verre = verre.en_verre(0.3);
+        assert!(verre.transparent() && !verre.coupe);
+        assert_eq!(format_valeur(0.0), "0,00");
+        assert_eq!(format_valeur(-1.234), "-1,23");
+        assert_eq!(format_valeur(42.42), "42,4");
+        assert_eq!(format_valeur(512.6), "513");
+        assert_eq!(format_valeur(0.0012), "1,20e-3");
     }
 
     #[test]
