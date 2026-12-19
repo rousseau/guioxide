@@ -4,7 +4,7 @@ Ce document fixe **ce que chaque outil écrit et ce que guioxide lit** : chemins
 formats, repères. C'est le seul couplage entre les quatre dépôts. Une modification ici se
 fait par PR, relue côté outil et côté guioxide.
 
-**Version du contrat : 1.1** (15 décembre 2026 ; 1.0 du 10 novembre 2026). Elle monte (1.1, 2.0…) quand un fichier « existant » change de nom,
+**Version du contrat : 1.2** (19 décembre 2026 ; 1.1 du 15 décembre, 1.0 du 10 novembre 2026). Elle monte (1.1, 2.0…) quand un fichier « existant » change de nom,
 de colonne ou de sens ; le test `crates/guioxide-bids/tests/contrat.rs` la vérifie contre ce texte et lit chaque fichier
 « existant » sur le jeu de test fantôme (`scripts/jeu-test/`).
 
@@ -29,7 +29,10 @@ Statut de chaque ligne : **existant** (déjà écrit ainsi par l'outil), **à ad
 - **Noms de fichiers** : on garde les entités de la source (`sub`, `ses`, `acq`, `run`) et on
   ajoute `desc-<…>` pour décrire la dérivée.
 - **Images** : NIfTI (`.nii.gz`). Affine : `sform`, sinon `qform` (voir architecture).
-- **Surfaces** : GIfTI (`.surf.gii`, `.shape.gii`). **Maillages volumiques** : VTK `.vtu`.
+- **Surfaces** : GIfTI (`.surf.gii`, `.shape.gii`). **Maillages volumiques** : VTK `.vtu` (`UnstructuredGrid` de
+  tétraèdres linéaires, une `Piece`, `DataArray` en `ascii` ou `binary` base64, compressé zlib ou non ; pas `appended`).
+- **Champs de vecteurs** (déplacements) : NIfTI `[x, y, z, 1, 3]`, intent `NIFTI_INTENT_VECTOR` (1007), composantes en
+  mm dans le repère **RAS** (un outil ITK, qui travaille en LPS, change le signe de x et de y avant d'écrire).
 - **Repère des maillages** : monde RAS, mm, celui de l'image source. Faces orientées normales
   sortantes. Jamais de coordonnées normalisées dans un fichier de sortie.
 - **Tableaux** : TSV avec ligne d'en-tête, séparateur tabulation, décimal `.`, `n/a` pour une
@@ -216,6 +219,26 @@ atteint, `nan`), `seconds` ; toutes les autres sont libres (un terme `L_<nom>`, 
 `residual`…), et guioxide trace chaque colonne numérique décrite dans `evals.json`
 (`{"<colonne>": {"Description", "Units", "Groupe": "terme" | "regularisation" | "diagnostic"}}`). Ainsi, la loss peut
 changer de termes sans toucher au contrat. Écriture côté gyroxide : E151, après la soumission de l'article.
+
+## 4 ter · Volumes, déformations et directions — tableaux de visualisation
+
+Ajouté en 1.2 (E162, 19 décembre 2026). Rien de ce qui existait en 1.1 ne change. guioxide sait lire ces formats
+(`guioxide_data::lire_vtu`, `lire_champ_vectoriel` ; l'exemple `lire_volumique` imprime ce qu'il en lit, pour vérifier
+côté outil) ; les tableaux de contrôle qualité (E163) et de neurosciences (E164) les afficheront. Ce qui demande un
+calcul scientifique (courbures, déformations, contraintes) est **écrit par l'outil producteur** ; guioxide n'en calcule
+que des contrôles légers (volumes signés et retournements, qualité des éléments, normes).
+
+| Fichier | Contenu | Statut |
+|---|---|---|
+| `gyroxide/…/anat/sub-X_ses-Y_hemi-{L,R}_desc-<…>_tet.vtu` | état initial (section 4) : nœuds en mm RAS, champs par nœud `gray_matter`, `cortex` | **existant** (gyroxide `298a7ce`), **lu** par guioxide depuis 1.2 |
+| `gyroxide/…/anat/run-<label>/sub-X_ses-Y_hemi-{L,R}_desc-sim_step-<n>_tet.vtu` | état tétraédrique d'un pas de la séquence (mêmes pas que les surfaces) : nœuds en mm RAS ; par nœud `displacement` (3 composantes, mm, depuis l'état initial) ; par tétraèdre `stress` (9 composantes, tenseur de Cauchy rangé par lignes, unité du modèle donnée dans `config.toml`), `growth` (expansion volumique imposée, det **G**), `jacobian` (det **F** élastique ; ≤ 0 : élément retourné) ; `sequence.tsv` gagne une colonne `tet` (nom du fichier, `n/a` sans état volumique) | proposé, écrit avec E151 (après le 16 janvier 2027) |
+| `surfx-surfaces/…/anat/sub-X_ses-Y_hemi-{L,R}_{k1,k2}.shape.gii` | courbures principales par sommet de la surface (1/mm), `k1 ≥ k2`, même convention de signe que `curv` | proposé (surfoxide) |
+| `surfx-surfaces/…/anat/sub-X_ses-Y_hemi-{L,R}_desc-{k1,k2}_curvdir.shape.gii` | directions principales par sommet : tableau `N × 3`, intent `NIFTI_INTENT_VECTOR`, vecteurs unitaires tangents, RAS ; non orientées (le signe ne porte pas de sens) : orientation des plis | proposé (surfoxide) |
+| `<outil>/sub-X/ses-Y/anat/sub-X_ses-Y_from-<ses>_to-<ses>_mode-image_desc-disp_xfm.nii.gz` | déformation longitudinale entre deux séances d'un sujet (`from-ses09_to-ses10`) : déplacement `u` sur la grille de la séance d'arrivée, `x_départ = x + u(x)` (convention ITK des champs « tirés »), mm, RAS, `[x, y, z, 1, 3]` | proposé (surfoxide I4 ou medoxide) |
+| `…_from-<ses>_to-<ses>_desc-logjac.nii.gz` | log du déterminant du jacobien de la même transformation (expansion locale ; > 0 : croissance), même grille ; NaN ou absent hors du cerveau | proposé, facultatif |
+
+Les noms `from-`/`to-`/`mode-image` et le suffixe `xfm` suivent la convention BIDS des transformations ; les valeurs
+d'entités ne portent pas de tiret (`ses09`, pas `ses-09`).
 
 ## Déduction de l'état d'avancement (guioxide-bids)
 

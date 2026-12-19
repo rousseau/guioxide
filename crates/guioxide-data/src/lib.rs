@@ -8,6 +8,7 @@
 //! - qualité, mouvement par coupe et étiquettes, lus et calculés par `medoxide_core::sorties` ;
 //! - runs de gyroxide (`status.json`, `sequence.tsv`), lus par `gyroxide-io` ;
 //! - benchmark de gyroxide (`rapport.tsv`, `provenance.json` de chaque jeu) ;
+//! - maillages tétraédriques `.vtu` (champs par nœud et par tétraèdre) et champs de vecteurs NIfTI (déplacements) ;
 //! - tableaux TSV génériques pour l'indexation BIDS (`participants.tsv`, `sessions.tsv`) ;
 //! - [`Chargeur`] : lecture sur des fils d'arrière-plan, avec un cache évincé par taille.
 //!
@@ -20,6 +21,7 @@ mod gifti;
 mod simulation;
 mod svr;
 mod tsv;
+mod volumique;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,6 +35,9 @@ pub use gifti::{Maillage, SurfQc, lire_champ, lire_controle_surfaces, lire_surfa
 pub use simulation::{SequenceRow, State, Status, lire_etat_run, lire_sequence, lister_runs};
 pub use svr::{MouvementCoupe, PointMouvement, QualiteCoupe, lire_mouvement, lire_qualite, mouvement_par_coupe};
 pub use tsv::Tableau;
+pub use volumique::{
+    ChampVectoriel, ChampVtu, MaillageVolumique, VTK_TETRA, lire_champ_vectoriel, lire_vtu, von_mises,
+};
 
 /// Erreur de lecture d'un fichier : toujours avec le chemin en cause.
 #[derive(Debug, thiserror::Error)]
