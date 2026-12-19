@@ -1519,9 +1519,12 @@ dependencies = [
 name = "guioxide-data"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "flate2",
  "guioxide-geom",
  "gyroxide-io",
  "medoxide-core",
+ "nifti",
  "serde_json",
  "surfoxide-core",
  "surfoxide-io",

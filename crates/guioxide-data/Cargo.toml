@@ -14,6 +14,9 @@ serde_json.workspace = true
 surfoxide-core.workspace = true
 surfoxide-io.workspace = true
 gyroxide-io.workspace = true
+flate2.workspace = true
+base64 = "0.22"
+nifti = { version = "0.18", features = ["ndarray_volumes"] }
 
 [dev-dependencies]
 tempfile.workspace = true
