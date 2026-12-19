@@ -200,6 +200,16 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   contrôle du maillage (sommets, faces, caractéristique d'Euler, auto-intersections, aire,
   indice de gyrification, distance à la segmentation), lu dans `desc-surfqc.tsv`.
 
+## Tableau (Examiner)
+
+Après les étapes, l'onglet **Tableau** montre 1 à 6 vues 3D des surfaces du sujet choisi, une séance par vue,
+séances triées par âge (réparties de la première à la dernière). Les vues sont liées : caméra (cadrée sur toutes les
+surfaces à la fois, pour comparer les tailles), plan de coupe, curseur monde, échelle de couleur de chaque champ.
+Le **curseur d'âge** décale toutes les vues ensemble le long des séances. Clic sur le titre d'une vue : ses réglages
+(séance, blanche/piale, hémisphère, coloration) passent dans le panneau de gauche ; « appliquer à toutes les vues ».
+`guioxide <jeu> --session <texte> --onglet tableau` l'ouvre directement. C'est le cadre des tableaux de contrôle
+qualité et de neurosciences à venir.
+
 ## 4 · Simulation
 
 - **Gauche** : runs de la session (`run-<label>`) avec état (`status.json`) ; paramètres du run

@@ -45,7 +45,12 @@ pub enum Onglet {
     Cohorte,
     /// Benchmark de gyroxide (espace Simuler) : indépendant de la séance choisie.
     Benchmark,
+    /// Tableau de vues 3D liées sur les séances du sujet choisi (espace Examiner).
+    Tableau,
 }
+
+/// Valeur de `--onglet tableau` (les étapes sont numérotées à partir de 1).
+pub const ONGLET_TABLEAU: u8 = 0;
 
 pub struct Application {
     /// Dernier onglet d'Examiner, pour y revenir depuis un autre espace.
@@ -233,9 +238,12 @@ impl Application {
                 })
                 .map(|i| i as u8 + 1)
         });
-        self.onglet = numero
-            .and_then(|n| ouvert.profil.etape(n))
-            .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue));
+        self.onglet = match numero {
+            Some(ONGLET_TABLEAU) => Onglet::Tableau,
+            n => n
+                .and_then(|n| ouvert.profil.etape(n))
+                .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue)),
+        };
         self.dernier_libre = Some(ouvert.lignes[0].ajouts.clone());
         self.ouvert = Some(ouvert);
         self.visualisation.relire();
@@ -419,11 +427,12 @@ impl Application {
                         None if self.onglet_initial.is_some() => (!ouvert.lignes.is_empty()).then_some(0),
                         None => (ouvert.lignes.len() == 1).then_some(0),
                     };
-                    self.onglet = self
-                        .onglet_initial
-                        .take()
-                        .and_then(|n| ouvert.profil.etape(n))
-                        .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue));
+                    self.onglet = match self.onglet_initial.take() {
+                        Some(ONGLET_TABLEAU) => Onglet::Tableau,
+                        n => n
+                            .and_then(|n| ouvert.profil.etape(n))
+                            .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue)),
+                    };
                 }
                 self.ulf = None;
                 self.profil = ouvert.profil.clone();
@@ -572,6 +581,7 @@ impl Application {
             Onglet::Comparer => Espace::Comparer,
             Onglet::Cohorte => Espace::Cohorte,
             Onglet::Benchmark => Espace::Simuler,
+            Onglet::Tableau => Espace::Examiner,
         }
     }
 
@@ -785,7 +795,7 @@ impl Application {
     fn barre_pied(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let outil = match self.onglet {
-                Onglet::Ouverture | Onglet::Comparer | Onglet::Cohorte | Onglet::Benchmark => {
+                Onglet::Ouverture | Onglet::Comparer | Onglet::Cohorte | Onglet::Benchmark | Onglet::Tableau => {
                     concat!("guioxide ", env!("CARGO_PKG_VERSION"))
                 }
                 Onglet::Vue(vue) => self
@@ -1031,6 +1041,53 @@ impl Application {
         Ok(format!("{libelle} : {}{motifs}", evaluation.avis.libelle()))
     }
 
+    /// Tableau sur les séances du sujet choisi, triées par âge (sans âge : à la fin, dans l'ordre du jeu).
+    fn ecran_tableau(&mut self, ui: &mut Ui) {
+        let Some((ouvert, ligne, i)) = self
+            .ouvert
+            .as_ref()
+            .zip(self.selection)
+            .and_then(|(o, i)| Some((o, o.lignes.get(i)?, i)))
+        else {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new("Choisir une session sur l'écran d'ouverture : le tableau montre son sujet")
+                            .color(theme::TEXTE_SECONDAIRE),
+                    );
+                });
+            });
+            return;
+        };
+        let sujet = &ouvert.jeu.sujets[ligne.sujet];
+        let mut seances: Vec<(Option<f64>, crate::tableau::SeanceTableau)> = ouvert
+            .lignes
+            .iter()
+            .filter(|l| l.sujet == ligne.sujet)
+            .map(|l| {
+                let session = &sujet.sessions[l.session];
+                let seance = crate::tableau::SeanceTableau {
+                    libelle: session.id.clone().unwrap_or_else(|| sujet.id.clone()),
+                    age: session.age.map(|a| self.profil.format_age(a)),
+                    chemins: ouvert.chemins(l, &self.sortie),
+                };
+                (session.age, seance)
+            })
+            .collect();
+        // Tri stable : les séances sans âge restent à la fin, dans l'ordre du jeu.
+        seances.sort_by(|a, b| match (a.0, b.0) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        let seances: Vec<_> = seances.into_iter().map(|(_, s)| s).collect();
+        let derivees = self.sortie.derivees(&ouvert.jeu);
+        self.visualisation.suivre(&derivees, i);
+        self.visualisation
+            .tableau(ui, &seances, self.rendu.as_ref(), &mut self.curseur);
+    }
+
     /// Gabarit des onglets d'étape : données de l'étape à gauche, visualiseur au centre, qualité à droite.
     fn gabarit_vide(&self, ui: &mut Ui, vue: Vue) {
         let numero = self.profil.numero(vue).unwrap_or(0);
@@ -1100,6 +1157,7 @@ impl eframe::App for Application {
             Onglet::Vue(vue) => self.ecran_etape(ui, vue),
             Onglet::Comparer => self.ecran_comparer(ui),
             Onglet::Cohorte => self.ecran_cohorte(ui),
+            Onglet::Tableau => self.ecran_tableau(ui),
             Onglet::Benchmark => {
                 if let Some(action) = self.benchmark.ui(ui) {
                     self.action_benchmark(&ctx, action);
@@ -1380,6 +1438,15 @@ fn etapes(
                     }
                 });
             });
+    }
+    if espace == Espace::Examiner
+        && profil
+            .etapes_de(espace)
+            .any(|(_, e)| e.vue.etape_bids() == Some(Etape::Surfaces))
+    {
+        ui.separator();
+        ui.selectable_value(onglet, Onglet::Tableau, "Tableau")
+            .on_hover_text("vues 3D liées des surfaces du sujet, une séance par vue (caméra, coupe, curseur, âge)");
     }
     if espace == Espace::Simuler {
         ui.separator();
