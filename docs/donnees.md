@@ -141,13 +141,16 @@ gyroxide/sub-X/ses-Y/anat/run-<label>/
   status.json                         état du calcul (voir ci-dessous)
   sequence.tsv                        une ligne par sortie : step, time, file, gi, energy, n_contacts
   sub-X_ses-Y_hemi-L_desc-sim_step-0000000_pial.surf.gii
+  sub-X_ses-Y_hemi-L_desc-sim_step-0000000_white.surf.gii
   sub-X_ses-Y_hemi-L_desc-sim_step-0005000_pial.surf.gii
+  sub-X_ses-Y_hemi-L_desc-sim_step-0005000_white.surf.gii
   …
 ```
 
 | Élément | Contenu | Statut |
 |---|---|---|
 | surfaces de la séquence | GIfTI, **repère monde RAS mm** (transformée inverse de la normalisation appliquée) | **existant** (gyroxide `298a7ce`) |
+| blanches simulées | `…_desc-sim_step-<pas>_white.surf.gii`, une par piale de la séquence, même pas (aucune colonne de `sequence.tsv` : le nom se déduit de celui de la piale, `_pial` → `_white`) ; interface entre la couche corticale du modèle et son noyau : ligne de niveau d = H de la distance d à la surface initiale (H, épaisseur de la couche qui croît ; là où bascule l'indicateur cortical g_m), qui suit la déformation ; GIfTI, repère monde RAS mm, faces vers l'extérieur, `AnatomicalStructureSecondary` = `GrayWhite`, plus grande composante connexe ; facultative (absente si H n'est pas défini) ; hors BIDS : `white_<pas>.surf.gii`, `white_final.surf.gii` | **proposé** (gyroxide#37, E144, pas encore fusionnée ; sortie `white_surfaces` de `gyroxide run --describe`) : passera à **existant** à la fusion |
 | `sequence.tsv` | index de la séquence ; `time` dans l'unité du modèle ; `ga_weeks` interpolé depuis le paramètre explicite `schedule.ga_weeks` du préréglage (même longueur que `schedule.t`), `n/a` sinon ; `gi` = aire de la surface / aire de son enveloppe convexe ; `energy` = énergie élastique `Ue` (décidé le 20 oct. 2026) | **existant** (gyroxide `298a7ce`, `gyroxide run --bids` ; lu par `gyroxide-io`) |
 | `status.json` | `{"state": "running" \| "done" \| "failed", "step": n, "total_steps": N, "started": "<ISO 8601>", "updated": "<ISO 8601>", "message": "…"}` | **existant** (gyroxide `298a7ce`, `gyroxide run --bids` ; lu par `gyroxide-io`) |
 | `config.toml` | paramètres (le format TOML de `gyroxide-model` existe déjà) | **existant** (gyroxide `298a7ce`, écrit dans le run) |
@@ -575,7 +578,11 @@ préréglage doit être accepté tel quel par clap, ce que le test vérifie.)
        {"id": "surfaces", "nature": "surface", "required": true,
         "expand": {"hemi": {"param": "hemi"}},
         "series": {"placeholder": "step", "index_output": "sequence"},
-        "pattern": "sub-{sub}[_ses-{ses}]_hemi-{hemi}_desc-sim_step-{step}_pial.surf.gii"}
+        "pattern": "sub-{sub}[_ses-{ses}]_hemi-{hemi}_desc-sim_step-{step}_pial.surf.gii"},
+       {"id": "white_surfaces", "nature": "surface", "required": false,
+        "expand": {"hemi": {"param": "hemi"}},
+        "series": {"placeholder": "step", "index_output": "sequence"},
+        "pattern": "sub-{sub}[_ses-{ses}]_hemi-{hemi}_desc-sim_step-{step}_white.surf.gii"}
      ]}
   ],
   "parameters": [
