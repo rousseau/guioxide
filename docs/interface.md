@@ -228,6 +228,23 @@ Simulation s'il y a des tétraèdres) : un premier avis reçoit le constat autom
 qu'on garde ou corrige ; il est écrit dans `desc-qc.json` et `qc.tsv` comme ailleurs. Rien d'autre n'est écrit : ces
 indicateurs sont recalculés à chaque ouverture.
 
+**Neurosciences** (E164). Les couches du contrat 1.2 ([donnees.md](donnees.md), section 4 ter) s'ajoutent aux
+couleurs et aux tétraèdres ; guioxide les lit et les échantillonne, il ne les calcule pas :
+
+- **courbures principales** k1 et k2 (`k1.shape.gii`, `k2.shape.gii`), palette divergente ;
+- **expansion** et **déplacement depuis la séance précédente** (dans l'ordre des âges) : le log du jacobien
+  (`desc-logjac`, > 0 : croissance) et la norme du déplacement (`desc-disp_xfm`) sont lus, par interpolation
+  trilinéaire, aux sommets de la surface de la séance ; rien hors de la grille ou du cerveau ;
+- des **glyphes** sur un sommet sur n (environ 3 000 par surface, décollés de 0,4 mm le long de la normale) :
+  l'**orientation des plis** sur la blanche (direction principale de plus petite courbure en valeur absolue, tirée de
+  `desc-{k1,k2}_curvdir`), ou la **direction du déplacement** sur la première surface montrée ;
+- pour les tétraèdres, la source « simulation » (dernier pas du dernier run, `run-*/…_desc-sim_step-<n>_tet.vtu`) et
+  une couleur par tétraèdre : contrainte (von Mises de `stress`), déplacement, croissance imposée (`growth`) ou det F
+  (`jacobian`), entre bornes robustes (centiles 2–98 %) ; un champ absent donne des tétraèdres gris et le dit.
+
+Tant que surfoxide et gyroxide n'écrivent pas ces couches, `scripts/adaptateur-maquette/adaptateur.py` (temporaire)
+les écrit dans `derivatives/adaptateur-maquette/`, que guioxide lit en dernier recours.
+
 ## 4 · Simulation
 
 - **Gauche** : runs de la session (`run-<label>`) avec état (`status.json`) ; paramètres du run

@@ -37,6 +37,7 @@ mod essais;
 mod etapes;
 mod examen;
 mod import;
+mod neuro;
 mod ouverture;
 mod reconstruction;
 mod simulation;

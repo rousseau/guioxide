@@ -4,6 +4,10 @@
 //! (si commune) ; le curseur d'âge décale toutes les vues ensemble le long des séances, triées par âge. C'est le cadre
 //! des tableaux de contrôle qualité et de neurosciences (plan d'implémentation, E161).
 //!
+//! Neurosciences (E164) : courbures principales, expansion et déplacement depuis la séance précédente lus aux
+//! sommets, glyphes de l'orientation des plis ou du déplacement, et dernier état tétraédrique d'une simulation coloré
+//! par contrainte, déplacement ou croissance (couches du contrat 1.2, écrites par les outils ou l'adaptateur).
+//!
 //! Contrôle qualité (E163) : couleurs calculées à la volée (angle minimal des triangles, distance à l'autre surface),
 //! vue des tétraèdres de `gyroxide mesh` colorés par jacobien normalisé, et panneau des indicateurs de la séance de la
 //! vue choisie, jugés par les seuils du profil, avec les éléments hors seuil cliquables et l'avis écrit dans `qc.tsv`.
@@ -25,6 +29,7 @@ use guioxide_view::vue3d::{Camera, Legende, Objet3d, Rendu3d, Vue3d, VuePredefin
 
 use crate::controle::{Famille, Mesure, constat, mesurer_surface, mesurer_tetras};
 use crate::etapes::{Base, Statut};
+use crate::neuro::{aux_sommets, axe_des_plis, glyphes_sur, normes, valeurs_tetras, vecteurs_aux_sommets};
 use crate::surfaces::{Coloration, OPACITE_VERRE, TYPES, controle_coupe, plan_de_coupe};
 
 /// Une séance du sujet, telle que le tableau la montre.
@@ -81,16 +86,33 @@ pub enum Couleur {
     AngleMin,
     /// Distance de chaque sommet au plus proche sommet de l'autre surface du même hémisphère (mm).
     Contacts,
+    /// Courbure principale maximale (`k1.shape.gii`, 1/mm).
+    K1,
+    /// Courbure principale minimale (`k2.shape.gii`, 1/mm).
+    K2,
+    /// Expansion locale depuis la séance précédente : log du jacobien de la déformation, lu aux sommets.
+    Expansion,
+    /// Déplacement depuis la séance précédente (mm), lu aux sommets.
+    Deplacement,
 }
 
 impl Couleur {
-    const TOUTES: [Couleur; 6] = [
-        Couleur::Champ(Coloration::Uni),
-        Couleur::Champ(Coloration::Courbure),
-        Couleur::Champ(Coloration::Profondeur),
-        Couleur::Champ(Coloration::Epaisseur),
-        Couleur::AngleMin,
-        Couleur::Contacts,
+    /// Couleurs proposées, par groupe : champs des surfaces, contrôle qualité, neurosciences.
+    const GROUPES: [(&'static str, &'static [Couleur]); 3] = [
+        (
+            "Champs",
+            &[
+                Couleur::Champ(Coloration::Uni),
+                Couleur::Champ(Coloration::Courbure),
+                Couleur::Champ(Coloration::Profondeur),
+                Couleur::Champ(Coloration::Epaisseur),
+            ],
+        ),
+        ("Contrôle", &[Couleur::AngleMin, Couleur::Contacts]),
+        (
+            "Neurosciences",
+            &[Couleur::K1, Couleur::K2, Couleur::Expansion, Couleur::Deplacement],
+        ),
     ];
 
     fn libelle(self) -> &'static str {
@@ -98,26 +120,32 @@ impl Couleur {
             Couleur::Champ(c) => c.libelle(),
             Couleur::AngleMin => "angle minimal des triangles (°)",
             Couleur::Contacts => "distance à l'autre surface (mm)",
+            Couleur::K1 => "courbure maximale k1 (1/mm)",
+            Couleur::K2 => "courbure minimale k2 (1/mm)",
+            Couleur::Expansion => "expansion depuis la séance précédente (log jac)",
+            Couleur::Deplacement => "déplacement depuis la séance précédente (mm)",
         }
     }
 
-    /// Champ lu, et palette divergente ou non.
+    /// Champ par sommet lu dans un fichier, et palette divergente ou non.
     fn champ(self) -> Option<(&'static str, bool)> {
         match self {
             Couleur::Champ(c) => c.champ(),
+            Couleur::K1 => Some(("k1", true)),
+            Couleur::K2 => Some(("k2", true)),
             _ => None,
         }
     }
 
     fn divergente(self) -> bool {
-        self.champ().is_some_and(|(_, d)| d)
+        self == Couleur::Expansion || self.champ().is_some_and(|(_, d)| d)
     }
 
     /// Palette : celle du champ, ou l'alerte (rouge pour les valeurs basses) pour les indicateurs de contrôle.
     fn palette(self) -> Palette {
         match self {
-            Couleur::Champ(_) => Palette::de(self.divergente()),
             Couleur::AngleMin | Couleur::Contacts => Palette::Alerte,
+            _ => Palette::de(self.divergente()),
         }
     }
 
@@ -125,19 +153,97 @@ impl Couleur {
     /// palette d'alerte (rouge sous le seuil, vert à deux fois le seuil et au-delà).
     fn bornes_fixes(self, seuils: &SeuilsControle) -> Option<(f32, f32)> {
         match self {
-            Couleur::Champ(_) => None,
             Couleur::AngleMin => Some((0.0, 2.0 * seuils.angle_min_deg)),
             Couleur::Contacts => Some((0.0, 2.0 * seuils.distance_min_mm)),
+            _ => None,
+        }
+    }
+}
+
+/// Glyphes posés sur les surfaces d'une vue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyphes {
+    Aucun,
+    /// Axe des plis : direction principale de plus petite courbure (`desc-{k1,k2}_curvdir`).
+    Plis,
+    /// Direction du déplacement depuis la séance précédente.
+    Deplacement,
+}
+
+impl Glyphes {
+    const TOUS: [Glyphes; 3] = [Glyphes::Aucun, Glyphes::Plis, Glyphes::Deplacement];
+
+    fn libelle(self) -> &'static str {
+        match self {
+            Glyphes::Aucun => "aucun",
+            Glyphes::Plis => "orientation des plis",
+            Glyphes::Deplacement => "déplacement",
+        }
+    }
+}
+
+/// Maillage tétraédrique d'une vue : celui de la séance (`gyroxide mesh`) ou le dernier état d'une simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceTetras {
+    Seance,
+    Simulation,
+}
+
+/// Couleur des tétraèdres : qualité (jacobien normalisé, calculé), ou un champ de l'état de simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ChampTetras {
+    Qualite,
+    /// `stress` : contrainte équivalente de von Mises.
+    Contrainte,
+    /// `displacement` : norme du déplacement depuis l'état initial (mm).
+    Deplacement,
+    /// `growth` : expansion volumique imposée (det G).
+    Croissance,
+    /// `jacobian` : det F élastique.
+    DetF,
+}
+
+impl ChampTetras {
+    const TOUS: [ChampTetras; 5] = [
+        ChampTetras::Qualite,
+        ChampTetras::Contrainte,
+        ChampTetras::Deplacement,
+        ChampTetras::Croissance,
+        ChampTetras::DetF,
+    ];
+
+    /// Nom du champ dans le `.vtu` (contrat 1.2).
+    fn nom(self) -> Option<&'static str> {
+        match self {
+            ChampTetras::Qualite => None,
+            ChampTetras::Contrainte => Some("stress"),
+            ChampTetras::Deplacement => Some("displacement"),
+            ChampTetras::Croissance => Some("growth"),
+            ChampTetras::DetF => Some("jacobian"),
+        }
+    }
+
+    fn libelle(self) -> &'static str {
+        match self {
+            ChampTetras::Qualite => "jacobien normalisé (qualité)",
+            ChampTetras::Contrainte => "contrainte (von Mises)",
+            ChampTetras::Deplacement => "déplacement (mm)",
+            ChampTetras::Croissance => "croissance imposée (det G)",
+            ChampTetras::DetF => "det F élastique",
         }
     }
 }
 
 /// Maillage tétraédrique lu, avec ses jacobiens normalisés et une couleur par tétraèdre.
 struct TetrasControles {
+    source: Arc<MaillageVolumique>,
     tetraedres: Tetraedres,
     jacobiens: Vec<f32>,
     couleurs: Vec<[u8; 3]>,
 }
+
+/// Couleurs par tétraèdre d'un champ, avec la légende qui va avec.
+type CouleursTetras = (Arc<Vec<[u8; 3]>>, Legende);
 
 /// Bornes de la palette des jacobiens normalisés : de 0 à deux fois le seuil du profil (le seuil au milieu).
 fn bornes_jacobien(seuils: &SeuilsControle) -> (f32, f32) {
@@ -183,6 +289,9 @@ pub struct Case {
     pub surfaces: ChoixSurfaces,
     pub hemi: ChoixHemi,
     pub coloration: Couleur,
+    pub glyphes: Glyphes,
+    pub source: SourceTetras,
+    pub champ_tetras: ChampTetras,
 }
 
 /// Une surface lue d'une vue : maillage, champ par sommet s'il est lu et de la bonne taille, type (`white`, `pial`).
@@ -192,7 +301,7 @@ type Morceau = (Arc<Maillage>, Option<Arc<Vec<f32>>>, &'static str);
 type CleCouleurs = (usize, usize, u32, u32);
 
 /// Bord de tétraèdres affiché : maillage lu, plan de coupe, seuil des seuls tétraèdres hors seuil.
-type CleBord = (usize, Option<[u32; 4]>, Option<u32>);
+type CleBord = (usize, Option<[u32; 4]>, Option<u32>, ChampTetras);
 
 /// Maillage du bord et couleurs par sommet.
 type Bord = (Arc<Maillage>, Arc<Vec<[u8; 3]>>);
@@ -232,6 +341,12 @@ pub struct Tableau {
     bords: BTreeMap<CleBord, Bord>,
     /// Vues des tétraèdres : seulement ceux sous le seuil de jacobien du profil (sans coupe : on les voit tous).
     tetras_hors_seuil: bool,
+    /// Glyphes calculés : (surface, sorte, champ source) → maillage.
+    glyphes: BTreeMap<(usize, u8, usize), Arc<Maillage>>,
+    /// Couleurs par tétraèdre d'un champ : (maillage contrôlé, champ) → couleurs et légende.
+    couleurs_tetras: BTreeMap<(usize, ChampTetras), CouleursTetras>,
+    /// Dernier état de simulation trouvé pour (séance, hémisphère).
+    simulations: BTreeMap<(String, &'static str), Option<std::path::PathBuf>>,
     /// Indicateurs de la séance de la vue choisie : maillages lus et seuils dont ils viennent.
     rapport: Option<(Vec<usize>, SeuilsControle, Vec<Mesure>)>,
 }
@@ -260,6 +375,9 @@ impl Default for Tableau {
             tetras: BTreeMap::new(),
             bords: BTreeMap::new(),
             tetras_hors_seuil: false,
+            glyphes: BTreeMap::new(),
+            couleurs_tetras: BTreeMap::new(),
+            simulations: BTreeMap::new(),
             rapport: None,
         }
     }
@@ -298,6 +416,9 @@ impl Tableau {
             surfaces: ChoixSurfaces::Les2,
             hemi: ChoixHemi::Les2,
             coloration: Couleur::Champ(Coloration::Uni),
+            glyphes: Glyphes::Aucun,
+            source: SourceTetras::Seance,
+            champ_tetras: ChampTetras::Qualite,
         });
         self.cases = positions
             .into_iter()
@@ -341,18 +462,38 @@ impl Tableau {
 
         // Objets de chaque vue, et légendes.
         let mut champs: Vec<Vec<Morceau>> = Vec::new();
-        let mut tetras_vues: Vec<Vec<Arc<TetrasControles>>> = Vec::new();
+        let mut tetras_vues: Vec<Vec<(Arc<TetrasControles>, CouleursTetras)>> = Vec::new();
+        let mut glyphes_vues: Vec<Vec<Arc<Maillage>>> = Vec::new();
         let mut attente = Vec::new();
         for case in self.cases.clone() {
             let mut liste = Vec::new();
             let mut tetras = Vec::new();
+            let mut glyphes = Vec::new();
             let mut en_cours = false;
-            if let Some(s) = seances.get(seance_effective(case.seance, self.decalage, seances.len())) {
+            let indice = seance_effective(case.seance, self.decalage, seances.len());
+            // Séance précédente (dans l'ordre des âges) : départ de la déformation longitudinale.
+            let precedente = indice
+                .checked_sub(1)
+                .and_then(|i| seances.get(i))
+                .map(|p| p.libelle.clone());
+            if let Some(s) = seances.get(indice) {
                 for &hemi in case.hemi.hemis() {
                     if case.surfaces == ChoixSurfaces::Tetras {
-                        match base.volumique(&s.chemins.maillage(hemi)) {
-                            Statut::Pret(m) => tetras.push(self.tetras_controles(&m, seuils)),
-                            Statut::EnCours => en_cours = true,
+                        let chemin = match case.source {
+                            SourceTetras::Seance => Some(s.chemins.maillage(hemi)),
+                            SourceTetras::Simulation => self
+                                .simulations
+                                .entry((s.chemins.seance().to_owned(), hemi))
+                                .or_insert_with(|| s.chemins.tetras_simulation(hemi))
+                                .clone(),
+                        };
+                        match chemin.map(|c| base.volumique(&c)) {
+                            Some(Statut::Pret(m)) => {
+                                let t = self.tetras_controles(&m, seuils);
+                                let c = self.couleurs_tetras(&t, case.champ_tetras, seuils);
+                                tetras.push((t, c));
+                            }
+                            Some(Statut::EnCours) => en_cours = true,
                             _ => {}
                         }
                         continue;
@@ -365,7 +506,7 @@ impl Tableau {
                         match base.surface(&s.chemins.surface(nom, Some(hemi))) {
                             Statut::Pret(m) => {
                                 let c = match case.coloration {
-                                    Couleur::Champ(_) => champ
+                                    Couleur::Champ(_) | Couleur::K1 | Couleur::K2 => champ
                                         .as_ref()
                                         .and_then(Statut::pret)
                                         .filter(|c| c.len() == m.sommets.len())
@@ -394,7 +535,47 @@ impl Tableau {
                                             _ => None,
                                         }
                                     }
+                                    Couleur::Expansion => {
+                                        match precedente.as_ref().map(|p| base.statut(&s.chemins.logjac(p))) {
+                                            Some(Statut::Pret(v)) => Some(
+                                                self.indicateurs
+                                                    .entry((Arc::as_ptr(&m) as usize, 2, Arc::as_ptr(&v) as usize))
+                                                    .or_insert_with(|| Arc::new(aux_sommets(&v.volume, &m.sommets)))
+                                                    .clone(),
+                                            ),
+                                            Some(Statut::EnCours) => {
+                                                en_cours = true;
+                                                None
+                                            }
+                                            _ => None,
+                                        }
+                                    }
+                                    Couleur::Deplacement => {
+                                        match precedente
+                                            .as_ref()
+                                            .map(|p| base.champ_vectoriel(&s.chemins.deformation(p)))
+                                        {
+                                            Some(Statut::Pret(u)) => Some(
+                                                self.indicateurs
+                                                    .entry((Arc::as_ptr(&m) as usize, 3, Arc::as_ptr(&u) as usize))
+                                                    .or_insert_with(|| {
+                                                        Arc::new(normes(&vecteurs_aux_sommets(&u, &m.sommets)))
+                                                    })
+                                                    .clone(),
+                                            ),
+                                            Some(Statut::EnCours) => {
+                                                en_cours = true;
+                                                None
+                                            }
+                                            _ => None,
+                                        }
+                                    }
                                 };
+                                match self.glyphes_de(base, &case, &s.chemins, (hemi, nom), precedente.as_deref(), &m) {
+                                    Statut::Pret(g) => glyphes.push(g),
+                                    Statut::EnCours => en_cours = true,
+                                    _ => {}
+                                }
                                 liste.push((m, c, nom));
                             }
                             Statut::EnCours => en_cours = true,
@@ -405,7 +586,11 @@ impl Tableau {
             }
             champs.push(liste);
             tetras_vues.push(tetras);
+            glyphes_vues.push(glyphes);
             attente.push(en_cours);
+        }
+        if self.glyphes.len() > 32 {
+            self.glyphes.clear();
         }
         if self.indicateurs.len() > 64 {
             self.indicateurs.clear();
@@ -480,12 +665,15 @@ impl Tableau {
                     },
                 );
             }
+            for g in &glyphes_vues[k] {
+                let blanc = self
+                    .unies
+                    .entry([236, 232, 220])
+                    .or_insert_with(|| Arc::new(vec![[236, 232, 220]]));
+                vue.push(Objet3d::new(g.clone(), blanc.clone()));
+            }
             self.vues[k].legende = if case.surfaces == ChoixSurfaces::Tetras {
-                (!tetras_vues[k].is_empty()).then(|| Legende {
-                    titre: "jacobien normalisé des tétraèdres".to_owned(),
-                    bornes: bornes_jacobien(seuils),
-                    palette: Palette::Alerte,
-                })
+                tetras_vues[k].first().map(|(_, (_, legende))| legende.clone())
             } else {
                 b.filter(|_| liste.iter().any(|(_, c, _)| c.is_some()))
                     .map(|bornes| Legende {
@@ -498,7 +686,7 @@ impl Tableau {
         }
         // Plan de coupe commun : boîte des surfaces et des tétraèdres (ceux-ci par leur seule boîte, avant la coupe).
         let mut boites: Vec<Objet3d> = objets.iter().flatten().cloned().collect();
-        for t in tetras_vues.iter().flatten() {
+        for (t, _) in tetras_vues.iter().flatten() {
             boites.push(Objet3d::new(
                 Arc::new(boite(&t.tetraedres.sommets)),
                 Arc::new(vec![[0; 3]]),
@@ -513,12 +701,13 @@ impl Tableau {
             self.bords.clear();
         }
         let filtre = self.tetras_hors_seuil.then_some(seuils.jacobien_min);
-        for (vue, tetras) in objets.iter_mut().zip(&tetras_vues) {
-            for t in tetras {
+        for ((vue, tetras), case) in objets.iter_mut().zip(&tetras_vues).zip(&self.cases) {
+            for (t, (par_tetra, _)) in tetras {
                 let cle = (
                     Arc::as_ptr(t) as usize,
                     plan.filter(|_| filtre.is_none()).map(cle_plan),
                     filtre.map(f32::to_bits),
+                    case.champ_tetras,
                 );
                 let (m, c) = self
                     .bords
@@ -529,7 +718,7 @@ impl Tableau {
                             (None, Some(p)) => t.tetraedres.coupe(p),
                             (None, None) => t.tetraedres.bord(|_| true),
                         };
-                        let couleurs = bord.couleurs(&t.couleurs);
+                        let couleurs = bord.couleurs(par_tetra);
                         (Arc::new(bord.maillage), Arc::new(couleurs))
                     })
                     .clone();
@@ -706,6 +895,7 @@ impl Tableau {
                 let jacobiens = jacobiens_normalises(&m.sommets, &m.tetras);
                 let couleurs = colorer_palette(&jacobiens, bornes, Palette::Alerte);
                 Arc::new(TetrasControles {
+                    source: m.clone(),
                     tetraedres: Tetraedres {
                         sommets: m.sommets.clone(),
                         tetras: m.tetras.clone(),
@@ -715,6 +905,120 @@ impl Tableau {
                 })
             })
             .clone()
+    }
+
+    /// Couleurs des tétraèdres d'une vue : la qualité (déjà calculée), ou un champ de l'état de simulation entre ses
+    /// bornes robustes. Un champ absent du fichier donne des tétraèdres gris et une légende qui le dit.
+    fn couleurs_tetras(
+        &mut self,
+        t: &Arc<TetrasControles>,
+        champ: ChampTetras,
+        seuils: &SeuilsControle,
+    ) -> CouleursTetras {
+        if self.couleurs_tetras.len() > 16 {
+            self.couleurs_tetras.clear();
+        }
+        self.couleurs_tetras
+            .entry((Arc::as_ptr(t) as usize, champ))
+            .or_insert_with(|| {
+                let Some(nom) = champ.nom() else {
+                    return (
+                        Arc::new(t.couleurs.clone()),
+                        Legende {
+                            titre: "jacobien normalisé des tétraèdres".to_owned(),
+                            bornes: bornes_jacobien(seuils),
+                            palette: Palette::Alerte,
+                        },
+                    );
+                };
+                match valeurs_tetras(&t.source, nom) {
+                    Some(v) => {
+                        let b = bornes(&v);
+                        (
+                            Arc::new(colorer_palette(&v, b, Palette::Sequentielle)),
+                            Legende {
+                                titre: champ.libelle().to_owned(),
+                                bornes: b,
+                                palette: Palette::Sequentielle,
+                            },
+                        )
+                    }
+                    None => (
+                        Arc::new(vec![[150, 150, 150]; t.tetraedres.tetras.len()]),
+                        Legende {
+                            titre: format!("champ « {nom} » absent de ce maillage"),
+                            bornes: (0.0, 1.0),
+                            palette: Palette::Sequentielle,
+                        },
+                    ),
+                }
+            })
+            .clone()
+    }
+
+    /// Glyphes d'une surface : axe des plis sur la blanche (où les courbures sont calculées), ou direction du
+    /// déplacement depuis la séance précédente sur la première surface montrée.
+    fn glyphes_de(
+        &mut self,
+        base: &mut Base,
+        case: &Case,
+        chemins: &CheminsSession,
+        (hemi, nom): (&str, &str),
+        precedente: Option<&str>,
+        m: &Arc<Maillage>,
+    ) -> Statut<Maillage> {
+        let cle = |sorte: u8, source: usize| (Arc::as_ptr(m) as usize, sorte, source);
+        match case.glyphes {
+            Glyphes::Aucun => Statut::Absent,
+            Glyphes::Plis if nom == "white" => {
+                let lus = (
+                    base.champ(&chemins.champ("k1", Some(hemi))),
+                    base.champ(&chemins.champ("k2", Some(hemi))),
+                    base.vecteurs(&chemins.directions("k1", hemi)),
+                    base.vecteurs(&chemins.directions("k2", hemi)),
+                );
+                let (Statut::Pret(k1), Statut::Pret(k2), Statut::Pret(d1), Statut::Pret(d2)) = lus else {
+                    let (a, b, c, d) = lus;
+                    let en_cours = matches!(a, Statut::EnCours)
+                        || matches!(b, Statut::EnCours)
+                        || matches!(c, Statut::EnCours)
+                        || matches!(d, Statut::EnCours);
+                    return if en_cours { Statut::EnCours } else { Statut::Absent };
+                };
+                let n = m.sommets.len();
+                if [k1.len(), k2.len(), d1.len(), d2.len()].iter().any(|&l| l != n) {
+                    return Statut::Absent;
+                }
+                Statut::Pret(
+                    self.glyphes
+                        .entry(cle(0, Arc::as_ptr(&d1) as usize))
+                        .or_insert_with(|| Arc::new(glyphes_sur(m, &axe_des_plis(&k1, &k2, &d1, &d2), 2.0, 0.3)))
+                        .clone(),
+                )
+            }
+            Glyphes::Deplacement if case.surfaces.noms().first() == Some(&nom) => {
+                let Some(p) = precedente else {
+                    return Statut::Absent;
+                };
+                match base.champ_vectoriel(&chemins.deformation(p)) {
+                    Statut::Pret(u) => Statut::Pret(
+                        self.glyphes
+                            .entry(cle(1, Arc::as_ptr(&u) as usize))
+                            .or_insert_with(|| {
+                                let d: Vec<[f32; 3]> = vecteurs_aux_sommets(&u, &m.sommets)
+                                    .into_iter()
+                                    .map(|v| v.unwrap_or([0.0; 3]))
+                                    .collect();
+                                Arc::new(glyphes_sur(m, &d, 2.0, 0.3))
+                            })
+                            .clone(),
+                    ),
+                    Statut::EnCours => Statut::EnCours,
+                    _ => Statut::Absent,
+                }
+            }
+            _ => Statut::Absent,
+        }
     }
 
     /// Montre un point dans toutes les vues : curseur dessus, caméra centrée et rapprochée.
@@ -852,13 +1156,33 @@ impl Tableau {
                             ui.selectable_value(&mut case.hemi, h, h.libelle());
                         }
                     });
-                    for c in Couleur::TOUTES {
-                        ui.radio_value(&mut case.coloration, c, c.libelle());
+                    if case.surfaces == ChoixSurfaces::Tetras {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut case.source, SourceTetras::Seance, "maillage de la séance");
+                            ui.selectable_value(&mut case.source, SourceTetras::Simulation, "simulation");
+                        });
+                        for c in ChampTetras::TOUS {
+                            ui.radio_value(&mut case.champ_tetras, c, c.libelle());
+                        }
+                    } else {
+                        for (groupe, couleurs) in Couleur::GROUPES {
+                            ui.label(RichText::new(groupe).small().color(theme::TEXTE_SECONDAIRE));
+                            for &c in couleurs {
+                                ui.radio_value(&mut case.coloration, c, c.libelle());
+                            }
+                        }
+                        ui.label(RichText::new("Glyphes").small().color(theme::TEXTE_SECONDAIRE));
+                        ui.horizontal(|ui| {
+                            for g in Glyphes::TOUS {
+                                ui.selectable_value(&mut case.glyphes, g, g.libelle());
+                            }
+                        });
                     }
                     let modele = *case;
                     if self.cases.len() > 1 && ui.button("appliquer à toutes les vues").clicked() {
                         for c in &mut self.cases {
-                            (c.surfaces, c.hemi, c.coloration) = (modele.surfaces, modele.hemi, modele.coloration);
+                            let seance = c.seance;
+                            *c = Case { seance, ..modele };
                         }
                     }
                     ui.add_space(8.0);
@@ -978,6 +1302,9 @@ mod tests {
                 surfaces: ChoixSurfaces::Piale,
                 hemi: ChoixHemi::Gauche,
                 coloration: Couleur::Champ(Coloration::Uni),
+                glyphes: Glyphes::Aucun,
+                source: SourceTetras::Seance,
+                champ_tetras: ChampTetras::Qualite,
             })
             .collect();
         assert_eq!(bornes_decalage(&cases, 9), (-8, 8));

@@ -165,7 +165,7 @@ struct Fichier {
 
 /// Décode du base64 fait de plusieurs morceaux mis bout à bout, chacun avec son remplissage `=` : VTK encode l'en-tête à
 /// part, et chaque bloc compressé à part.
-fn decoder_base64(texte: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decoder_base64(texte: &str) -> Result<Vec<u8>, String> {
     let propre: Vec<u8> = texte.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
     let mut sortie = Vec::with_capacity(propre.len() / 4 * 3);
     let mut debut = 0;
@@ -375,6 +375,34 @@ impl ChampVectoriel {
     pub fn vecteur(&self, i: usize, j: usize, k: usize) -> &[f32] {
         let v = i + self.dims[0] * (j + self.dims[1] * k);
         &self.valeurs[v * self.composantes..(v + 1) * self.composantes]
+    }
+
+    /// Vecteur au point `p` du monde (mm, RAS), interpolé trilinéairement ; `None` hors de la grille ou si l'affine
+    /// n'est pas inversible. Les voxels non finis (NaN hors du cerveau) rendent `None`.
+    pub fn en(&self, p: [f64; 3]) -> Option<Vec<f32>> {
+        let x = self.affine.inverse()?.appliquer(p);
+        let mut base = [0usize; 3];
+        let mut f = [0.0f64; 3];
+        for c in 0..3 {
+            if !(x[c] >= 0.0 && x[c] <= (self.dims[c] - 1) as f64) {
+                return None;
+            }
+            base[c] = (x[c].floor() as usize).min(self.dims[c].saturating_sub(2));
+            f[c] = x[c] - base[c] as f64;
+        }
+        let mut v = vec![0.0f32; self.composantes];
+        for coin in 0..8 {
+            let d = [coin & 1, (coin >> 1) & 1, (coin >> 2) & 1];
+            let poids: f64 = (0..3).map(|c| if d[c] == 1 { f[c] } else { 1.0 - f[c] }).product();
+            if poids == 0.0 {
+                continue;
+            }
+            let ijk: [usize; 3] = std::array::from_fn(|c| (base[c] + d[c]).min(self.dims[c] - 1));
+            for (s, &w) in v.iter_mut().zip(self.vecteur(ijk[0], ijk[1], ijk[2])) {
+                *s += (poids as f32) * w;
+            }
+        }
+        v.iter().all(|x| x.is_finite()).then_some(v)
     }
 
     /// Norme du vecteur de chaque voxel, dans l'ordre des voxels.
@@ -628,5 +656,46 @@ mod tests {
         assert!((champ.normes()[0] - 20.0).abs() < 1e-6);
         // Espacement de 2 mm sur i (pixdim faute de sform/qform), au signe près selon la convention de l'en-tête.
         assert!((champ.affine.0[0][0].abs() - 2.0).abs() < 1e-6, "{:?}", champ.affine);
+    }
+
+    #[test]
+    fn champ_vectoriel_interpole_dans_le_monde() {
+        // u = (x, 2y, -z) en mm, sur une grille de pas 2 mm décalée de (10, 0, 0) : l'interpolation trilinéaire d'un
+        // champ affine est exacte.
+        let dims = [4usize, 3, 2];
+        let affine = Affine([
+            [2.0, 0.0, 0.0, 10.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let mut valeurs = Vec::new();
+        for k in 0..dims[2] {
+            for j in 0..dims[1] {
+                for i in 0..dims[0] {
+                    let p = affine.appliquer([i as f64, j as f64, k as f64]);
+                    valeurs.extend([p[0] as f32, 2.0 * p[1] as f32, -p[2] as f32]);
+                }
+            }
+        }
+        let champ = ChampVectoriel {
+            dims,
+            affine,
+            composantes: 3,
+            valeurs,
+        };
+        let u = champ.en([13.0, 1.5, 0.5]).unwrap();
+        for (a, b) in u.iter().zip([13.0, 3.0, -0.5]) {
+            assert!((a - b).abs() < 1e-5, "{u:?}");
+        }
+        assert_eq!(
+            champ.en([16.0, 4.0, 2.0]).unwrap(),
+            vec![16.0, 8.0, -2.0],
+            "coin de la grille"
+        );
+        assert_eq!(champ.en([9.0, 1.0, 1.0]), None, "hors de la grille");
+        let mut nan = champ.clone();
+        nan.valeurs[0] = f32::NAN;
+        assert_eq!(nan.en([10.5, 0.5, 0.5]), None);
     }
 }
