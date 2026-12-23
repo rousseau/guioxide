@@ -63,9 +63,135 @@ pub fn lire_champ(chemin: &Path) -> Result<Vec<f32>, ErreurDonnees> {
     Ok(champ.values.into_iter().map(|v| v as f32).collect())
 }
 
+/// Lit un champ de vecteurs par sommet GIfTI (`N × 3`, intent `NIFTI_INTENT_VECTOR` : directions principales de
+/// courbure, contrat 1.2) : premier tableau à deux dimensions de 3 colonnes ; flottants 32 bits, encodage ASCII, base64
+/// ou base64 compressé (gzip/zlib), ordre des lignes ou des colonnes.
+pub fn lire_vecteurs(chemin: &Path) -> Result<Vec<[f32; 3]>, ErreurDonnees> {
+    let texte = std::fs::read_to_string(chemin).map_err(|e| ErreurDonnees::format(chemin, e))?;
+    analyser_vecteurs(&texte).map_err(|e| ErreurDonnees::format(chemin, e))
+}
+
+fn attribut<'a>(balise: &'a str, nom: &str) -> Option<&'a str> {
+    let motif = format!("{nom}=\"");
+    let debut = balise.find(&motif)? + motif.len();
+    Some(&balise[debut..debut + balise[debut..].find('"')?])
+}
+
+fn analyser_vecteurs(texte: &str) -> Result<Vec<[f32; 3]>, String> {
+    use std::io::Read;
+    let mut reste = texte;
+    while let Some(i) = reste.find("<DataArray") {
+        let apres = &reste[i..];
+        let fin_balise = apres.find('>').ok_or("balise DataArray non fermée")?;
+        let balise = &apres[..fin_balise];
+        let fin = apres.find("</DataArray>").ok_or("DataArray non fermé")?;
+        let corps = &apres[fin_balise + 1..fin];
+        reste = &apres[fin..];
+        if attribut(balise, "Dimensionality") != Some("2") || attribut(balise, "Dim1") != Some("3") {
+            continue;
+        }
+        let n: usize = attribut(balise, "Dim0")
+            .and_then(|d| d.parse().ok())
+            .ok_or("Dim0 illisible")?;
+        if attribut(balise, "DataType") != Some("NIFTI_TYPE_FLOAT32") {
+            return Err(format!(
+                "vecteurs en flottants 32 bits attendus, {:?}",
+                attribut(balise, "DataType")
+            ));
+        }
+        let donnees = match (corps.find("<Data>"), corps.find("</Data>")) {
+            (Some(a), Some(b)) => &corps[a + 6..b],
+            _ => return Err("élément Data absent".into()),
+        };
+        let valeurs: Vec<f32> = match attribut(balise, "Encoding").unwrap_or("ASCII") {
+            "ASCII" => donnees
+                .split_ascii_whitespace()
+                .map(|x| x.parse::<f32>().map_err(|e| format!("nombre illisible : {e}")))
+                .collect::<Result<_, _>>()?,
+            encodage @ ("Base64Binary" | "GZipBase64Binary") => {
+                let mut octets = crate::volumique::decoder_base64(donnees)?;
+                if encodage == "GZipBase64Binary" {
+                    let mut brut = Vec::with_capacity(n * 12);
+                    // nibabel écrit du zlib ; d'autres outils du gzip : on essaie l'un puis l'autre.
+                    if flate2::read::ZlibDecoder::new(&octets[..])
+                        .read_to_end(&mut brut)
+                        .is_err()
+                    {
+                        brut.clear();
+                        flate2::read::GzDecoder::new(&octets[..])
+                            .read_to_end(&mut brut)
+                            .map_err(|e| format!("décompression : {e}"))?;
+                    }
+                    octets = brut;
+                }
+                let grand_boutiste = attribut(balise, "Endian") == Some("BigEndian");
+                octets
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&o| {
+                        if grand_boutiste {
+                            f32::from_be_bytes(o)
+                        } else {
+                            f32::from_le_bytes(o)
+                        }
+                    })
+                    .collect()
+            }
+            autre => return Err(format!("encodage GIfTI non pris en charge : {autre}")),
+        };
+        if valeurs.len() != 3 * n {
+            return Err(format!("{} valeurs pour {n} × 3", valeurs.len()));
+        }
+        let colonnes = attribut(balise, "ArrayIndexingOrder") == Some("ColumnMajorOrder");
+        return Ok((0..n)
+            .map(|i| {
+                if colonnes {
+                    [valeurs[i], valeurs[n + i], valeurs[2 * n + i]]
+                } else {
+                    [valeurs[3 * i], valeurs[3 * i + 1], valeurs[3 * i + 2]]
+                }
+            })
+            .collect());
+    }
+    Err("aucun tableau N × 3".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vecteurs_par_sommet() {
+        use base64::Engine;
+        use std::io::Write;
+        let valeurs: [f32; 6] = [1.0, 0.0, 0.0, 0.0, 0.5, -0.5];
+        let octets: Vec<u8> = valeurs.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&octets).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(z.finish().unwrap());
+        let gifti = |encodage: &str, ordre: &str, donnees: &str| {
+            format!(
+                "<GIFTI><DataArray Intent=\"NIFTI_INTENT_VECTOR\" DataType=\"NIFTI_TYPE_FLOAT32\" \
+                 ArrayIndexingOrder=\"{ordre}\" Dimensionality=\"2\" Encoding=\"{encodage}\" Endian=\"LittleEndian\" \
+                 Dim0=\"2\" Dim1=\"3\"><MetaData /><Data>{donnees}</Data></DataArray></GIFTI>"
+            )
+        };
+        let attendu = vec![[1.0, 0.0, 0.0], [0.0, 0.5, -0.5]];
+        assert_eq!(
+            analyser_vecteurs(&gifti("GZipBase64Binary", "RowMajorOrder", &b64)).unwrap(),
+            attendu
+        );
+        assert_eq!(
+            analyser_vecteurs(&gifti("ASCII", "RowMajorOrder", "1 0 0\n0 0.5 -0.5")).unwrap(),
+            attendu
+        );
+        assert_eq!(
+            analyser_vecteurs(&gifti("ASCII", "ColumnMajorOrder", "1 0 0 0.5 0 -0.5")).unwrap(),
+            attendu
+        );
+        assert!(analyser_vecteurs("<GIFTI></GIFTI>").unwrap_err().contains("N × 3"));
+    }
     use surfoxide_core::{TriMesh, VertexField};
     use surfoxide_io::gifti::{SurfaceMeta, write_fields, write_surface};
 

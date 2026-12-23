@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use guioxide_bids::{Avis, CheminsSession, Etape, Evaluation, Qc, Session, cle_qc, lister_derivees, maintenant_iso};
 use guioxide_data::{
-    Chargeur, ErreurDonnees, Etat, Maillage, MaillageVolumique, MouvementCoupe, QualiteCoupe, VolumeLu, lire_geometrie,
-    lire_mouvement, lire_qualite,
+    ChampVectoriel, Chargeur, ErreurDonnees, Etat, Maillage, MaillageVolumique, MouvementCoupe, QualiteCoupe, VolumeLu,
+    lire_geometrie, lire_mouvement, lire_qualite,
 };
 use guioxide_geom::{Affine, PointMonde};
 use guioxide_view::theme;
@@ -159,6 +159,8 @@ pub struct Base {
     surfaces: Chargeur<Maillage>,
     champs: Chargeur<Vec<f32>>,
     volumiques: Chargeur<MaillageVolumique>,
+    vecteurs: Chargeur<Vec<[f32; 3]>>,
+    champs_vectoriels: Chargeur<ChampVectoriel>,
     curseur_place: bool,
     /// Vrai si une lecture était en cours pendant l'image (capture automatique : attendre que tout soit affiché).
     occupe: bool,
@@ -223,6 +225,20 @@ impl Base {
 
     pub fn champ(&mut self, chemin: &Path) -> Statut<Vec<f32>> {
         let s = statut(&mut self.champs, chemin);
+        self.occupe |= matches!(s, Statut::EnCours);
+        s
+    }
+
+    /// Champ de vecteurs par sommet GIfTI (`N × 3` : directions de courbure).
+    pub fn vecteurs(&mut self, chemin: &Path) -> Statut<Vec<[f32; 3]>> {
+        let s = statut(&mut self.vecteurs, chemin);
+        self.occupe |= matches!(s, Statut::EnCours);
+        s
+    }
+
+    /// Champ de vecteurs NIfTI (déplacement d'une déformation longitudinale).
+    pub fn champ_vectoriel(&mut self, chemin: &Path) -> Statut<ChampVectoriel> {
+        let s = statut(&mut self.champs_vectoriels, chemin);
         self.occupe |= matches!(s, Statut::EnCours);
         s
     }
@@ -406,6 +422,8 @@ impl Visualisation {
                 surfaces: Chargeur::surfaces(CACHE / 4, reveil(ctx)),
                 champs: Chargeur::champs(CACHE / 16, reveil(ctx)),
                 volumiques: Chargeur::volumiques(CACHE / 4, reveil(ctx)),
+                vecteurs: Chargeur::vecteurs(CACHE / 16, reveil(ctx)),
+                champs_vectoriels: Chargeur::champs_vectoriels(CACHE / 4, reveil(ctx)),
                 curseur_place: false,
                 occupe: false,
                 validation: None,

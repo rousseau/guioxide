@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::SystemTime;
 
-use crate::{Maillage, MaillageVolumique, VolumeLu, lire_champ, lire_surface, lire_volume, lire_vtu};
+use crate::{
+    ChampVectoriel, Maillage, MaillageVolumique, VolumeLu, lire_champ, lire_champ_vectoriel, lire_surface,
+    lire_vecteurs, lire_volume, lire_vtu,
+};
 
 /// État d'un fichier demandé.
 #[derive(Debug)]
@@ -73,6 +76,30 @@ impl Chargeur<Vec<f32>> {
         Chargeur::new(
             |c| lire_champ(c).map_err(|e| e.to_string()),
             |v| v.len() * 4,
+            limite,
+            reveil,
+        )
+    }
+}
+
+impl Chargeur<Vec<[f32; 3]>> {
+    /// Champs de vecteurs par sommet GIfTI (`N × 3`) ; `limite` en octets.
+    pub fn vecteurs(limite: usize, reveil: impl Fn() + Send + Sync + 'static) -> Self {
+        Chargeur::new(
+            |c| lire_vecteurs(c).map_err(|e| e.to_string()),
+            |v| v.len() * 12,
+            limite,
+            reveil,
+        )
+    }
+}
+
+impl Chargeur<ChampVectoriel> {
+    /// Champs de vecteurs NIfTI (déplacements) ; `limite` en octets.
+    pub fn champs_vectoriels(limite: usize, reveil: impl Fn() + Send + Sync + 'static) -> Self {
+        Chargeur::new(
+            |c| lire_champ_vectoriel(c).map_err(|e| e.to_string()),
+            |v| v.valeurs.len() * 4,
             limite,
             reveil,
         )

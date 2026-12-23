@@ -34,7 +34,7 @@ use guioxide_geom::{Affine, Volume};
 pub use benchmark::{JeuBenchmark, LigneBenchmark, Mesure, Sens, est_benchmark, lire_benchmark, lire_jeu_benchmark};
 pub use chargeur::{Chargeur, Etat};
 pub use etiquettes::{Etiquette, TableEtiquettes, couleur_par_defaut};
-pub use gifti::{Maillage, SurfQc, lire_champ, lire_controle_surfaces, lire_surface};
+pub use gifti::{Maillage, SurfQc, lire_champ, lire_controle_surfaces, lire_surface, lire_vecteurs};
 pub use simulation::{SequenceRow, State, Status, lire_etat_run, lire_sequence, lister_runs};
 pub use svr::{MouvementCoupe, PointMouvement, QualiteCoupe, lire_mouvement, lire_qualite, mouvement_par_coupe};
 pub use tsv::Tableau;

@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use crate::ajouts::{Ajouts, Role, voisin};
 use crate::jeu::{Pile, Session, Sujet};
 
+/// Dérivée de l'adaptateur de maquette (`scripts/adaptateur-maquette/`) : couches du contrat 1.2 que les outils
+/// n'écrivent pas encore (courbures principales, déformations, états de simulation), lues en dernier recours.
+pub const ADAPTATEUR: &str = "adaptateur-maquette";
+
 /// Dérivées d'une session : `<derivees>/<pipeline>/sub-X[/ses-Y]/anat/<prefixe>_…`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheminsSession {
@@ -61,6 +65,17 @@ impl CheminsSession {
             }
         }
         self.anat(pipeline).join(nom)
+    }
+
+    /// Fichier `nom` d'un des `pipelines` (le premier qui l'a), puis de l'adaptateur de maquette
+    /// ([`ADAPTATEUR`], couches que les outils n'écrivent pas encore) ; s'il n'existe nulle part, celui du premier.
+    fn fichier_parmi(&self, pipelines: &[&str], nom: &str) -> PathBuf {
+        pipelines
+            .iter()
+            .chain(std::iter::once(&ADAPTATEUR))
+            .map(|p| self.fichier(p, nom))
+            .find(|c| c.exists())
+            .unwrap_or_else(|| self.fichier(pipelines[0], nom))
     }
 
     /// Fichier `nom` de `pipeline` qui va avec `principal` (paramètres, mouvement… d'un volume) : de l'essai si
@@ -262,7 +277,83 @@ impl CheminsSession {
             return c;
         }
         let hemi = hemi.map(|h| format!("_hemi-{h}")).unwrap_or_default();
-        self.fichier("surfx-surfaces", &format!("{}{hemi}_{nom}.shape.gii", self.prefixe))
+        self.fichier_parmi(&["surfx-surfaces"], &format!("{}{hemi}_{nom}.shape.gii", self.prefixe))
+    }
+
+    /// Directions principales de courbure par sommet (`nom` : `k1` ou `k2`), `N × 3` (contrat 1.2, section 4 ter).
+    pub fn directions(&self, nom: &str, hemi: &str) -> PathBuf {
+        self.fichier_parmi(
+            &["surfx-surfaces"],
+            &format!("{}_hemi-{hemi}_desc-{nom}_curvdir.shape.gii", self.prefixe),
+        )
+    }
+
+    /// Déformation longitudinale depuis la séance `de` (`ses-09`) jusqu'à celle-ci : déplacement RAS sur la grille de
+    /// celle-ci (contrat 1.2, section 4 ter).
+    pub fn deformation(&self, de: &str) -> PathBuf {
+        let nom = format!(
+            "{}_from-{}_to-{}_mode-image_desc-disp_xfm.nii.gz",
+            self.prefixe,
+            entite(de),
+            entite(&self.session_seule())
+        );
+        self.fichier_parmi(&["surfx-surfaces", "medx-svr"], &nom)
+    }
+
+    /// Log du jacobien de la même déformation (expansion locale).
+    pub fn logjac(&self, de: &str) -> PathBuf {
+        let nom = format!(
+            "{}_from-{}_to-{}_desc-logjac.nii.gz",
+            self.prefixe,
+            entite(de),
+            entite(&self.session_seule())
+        );
+        self.fichier_parmi(&["surfx-surfaces", "medx-svr"], &nom)
+    }
+
+    /// Dernier état tétraédrique d'une simulation de la séance (`run-*/…_desc-sim_step-<n>_tet.vtu`, contrat 1.2) :
+    /// le pas le plus grand du dernier run (ordre des noms), dans gyroxide puis dans l'adaptateur de maquette.
+    pub fn tetras_simulation(&self, hemi: &str) -> Option<PathBuf> {
+        let motif = format!("{}_hemi-{hemi}_desc-sim_step-", self.prefixe);
+        for pipeline in ["gyroxide", ADAPTATEUR] {
+            let mut runs: Vec<PathBuf> = std::fs::read_dir(self.anat(pipeline))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("run-")))
+                .collect();
+            runs.sort();
+            for run in runs.iter().rev() {
+                let meilleur = std::fs::read_dir(run)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let nom = e.file_name().to_string_lossy().into_owned();
+                        let pas = nom
+                            .strip_prefix(&motif)?
+                            .strip_suffix("_tet.vtu")?
+                            .parse::<u64>()
+                            .ok()?;
+                        Some((pas, e.path()))
+                    })
+                    .max_by_key(|(pas, _)| *pas);
+                if let Some((_, chemin)) = meilleur {
+                    return Some(chemin);
+                }
+            }
+        }
+        None
+    }
+
+    /// `ses-Y` de la séance (ou le sujet, sans niveau session).
+    fn session_seule(&self) -> String {
+        self.prefixe
+            .split('_')
+            .find(|e| e.starts_with("ses-"))
+            .unwrap_or(&self.prefixe)
+            .to_owned()
     }
 
     /// Contrôle des maillages (une ligne par surface).
@@ -306,9 +397,67 @@ impl CheminsSession {
     }
 }
 
+/// Valeur d'entité BIDS d'une séance, sans tiret (`ses-09` → `ses09`) : `from-ses09_to-ses10`.
+fn entite(seance: &str) -> String {
+    seance.replace('-', "")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn couches_du_contrat_1_2_et_adaptateur_de_maquette() {
+        let t = tempfile::tempdir().unwrap();
+        let sujet = Sujet {
+            id: "sub-01".into(),
+            sessions: vec![Session {
+                id: Some("ses-10".into()),
+                age: None,
+                piles: vec![],
+            }],
+        };
+        let d = t.path().join("derivatives");
+        let c = CheminsSession::new(&d, &sujet, &sujet.sessions[0]);
+        let ecrire = |p: &Path| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        let anat = |p: &str| d.join(p).join("sub-01/ses-10/anat");
+        // Absents partout : le chemin de l'outil producteur.
+        assert_eq!(
+            c.deformation("ses-09"),
+            anat("surfx-surfaces").join("sub-01_ses-10_from-ses09_to-ses10_mode-image_desc-disp_xfm.nii.gz")
+        );
+        assert_eq!(
+            c.champ("k1", Some("L")),
+            anat("surfx-surfaces").join("sub-01_ses-10_hemi-L_k1.shape.gii")
+        );
+        // Seulement chez l'adaptateur : le sien ; chez l'outil aussi : celui de l'outil.
+        let maquette = anat(ADAPTATEUR).join("sub-01_ses-10_hemi-L_desc-k2_curvdir.shape.gii");
+        ecrire(&maquette);
+        assert_eq!(c.directions("k2", "L"), maquette);
+        let outil = anat("surfx-surfaces").join("sub-01_ses-10_hemi-L_desc-k2_curvdir.shape.gii");
+        ecrire(&outil);
+        assert_eq!(c.directions("k2", "L"), outil);
+        let lj = anat("medx-svr").join("sub-01_ses-10_from-ses09_to-ses10_desc-logjac.nii.gz");
+        ecrire(&lj);
+        assert_eq!(c.logjac("ses-09"), lj);
+        // État de simulation : le plus grand pas du dernier run.
+        assert_eq!(c.tetras_simulation("R"), None);
+        for (run, pas) in [("run-a", 900), ("run-b", 20), ("run-b", 155)] {
+            ecrire(
+                &anat(ADAPTATEUR)
+                    .join(run)
+                    .join(format!("sub-01_ses-10_hemi-R_desc-sim_step-{pas}_tet.vtu")),
+            );
+        }
+        assert_eq!(
+            c.tetras_simulation("R"),
+            Some(anat(ADAPTATEUR).join("run-b/sub-01_ses-10_hemi-R_desc-sim_step-155_tet.vtu"))
+        );
+        assert_eq!(c.tetras_simulation("L"), None);
+    }
 
     #[test]
     fn essai_devant_l_etude_ajout_devant_l_essai() {
