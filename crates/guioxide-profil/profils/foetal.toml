@@ -11,6 +11,17 @@ contrastes = ["T2w"]
 # Motifs proposés à la validation (touches 1 à 9 dans l'espace Cohorte), notés dans desc-qc.json et qc.tsv.
 motifs = ["mouvement", "repliement", "signal faible", "champ coupé", "reconstruction floue", "segmentation fausse"]
 
+# Seuils du tableau de contrôle qualité (Examiner, onglet Tableau). Provisoires : choix des maquettes du 17 déc. 2026.
+[controle]
+angle_min_deg = 15.0            # triangle aplati sous cet angle (°)
+angles_faibles_max_pct = 0.5    # part tolérée de triangles aplatis (%)
+euler = 2                       # caractéristique d'Euler attendue par hémisphère
+distance_min_mm = 0.2           # contact piale–blanche sous cette distance (mm)
+contacts_max_pct = 10.0         # part tolérée de sommets de la piale en contact (%)
+jacobien_min = 0.2              # tétraèdre aplati sous ce jacobien normalisé
+jacobiens_faibles_max_pct = 10.0
+tetras_retournes_max = 0
+
 [age]
 colonne = "ga_weeks"
 unite = "SA"

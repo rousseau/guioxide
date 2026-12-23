@@ -10,6 +10,8 @@
 //! - benchmark de gyroxide (`rapport.tsv`, `provenance.json` de chaque jeu) ;
 //! - maillages tétraédriques `.vtu` (champs par nœud et par tétraèdre) et champs de vecteurs NIfTI (déplacements) ;
 //! - tableaux TSV génériques pour l'indexation BIDS (`participants.tsv`, `sessions.tsv`) ;
+//! - [`qualite`] : indicateurs légers de contrôle qualité des maillages (angles, Euler, distances, jacobiens), la
+//!   seule exception au principe : calculés à la volée pour le tableau de contrôle qualité, jamais écrits ;
 //! - [`Chargeur`] : lecture sur des fils d'arrière-plan, avec un cache évincé par taille.
 //!
 //! Aucune dépendance graphique.
@@ -18,6 +20,7 @@ mod benchmark;
 mod chargeur;
 mod etiquettes;
 mod gifti;
+pub mod qualite;
 mod simulation;
 mod svr;
 mod tsv;

@@ -3,19 +3,27 @@
 //! Les vues partagent la caméra (si liée), le plan de coupe, le curseur monde et l'échelle de couleur de chaque champ
 //! (si commune) ; le curseur d'âge décale toutes les vues ensemble le long des séances, triées par âge. C'est le cadre
 //! des tableaux de contrôle qualité et de neurosciences (plan d'implémentation, E161).
+//!
+//! Contrôle qualité (E163) : couleurs calculées à la volée (angle minimal des triangles, distance à l'autre surface),
+//! vue des tétraèdres de `gyroxide mesh` colorés par jacobien normalisé, et panneau des indicateurs de la séance de la
+//! vue choisie, jugés par les seuils du profil, avec les éléments hors seuil cliquables et l'avis écrit dans `qc.tsv`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egui::{RichText, Ui, Vec2};
 use egui_wgpu::RenderState;
-use guioxide_bids::CheminsSession;
-use guioxide_data::Maillage;
+use guioxide_bids::{CheminsSession, Etape};
+use guioxide_data::qualite::{angles_minimaux, distances_plus_proches, jacobiens_normalises, minimum_par_sommet};
+use guioxide_data::{Maillage, MaillageVolumique};
 use guioxide_geom::PointMonde;
-use guioxide_view::palettes::{bornes, colorer_entre, echelle};
+use guioxide_profil::SeuilsControle;
+use guioxide_view::geometrie3d::{PlanCoupe, Tetraedres};
+use guioxide_view::palettes::{Palette, bornes, colorer_palette, echelle};
 use guioxide_view::theme;
 use guioxide_view::vue3d::{Camera, Legende, Objet3d, Rendu3d, Vue3d, VuePredefinie};
 
+use crate::controle::{Famille, Mesure, constat, mesurer_surface, mesurer_tetras};
 use crate::etapes::{Base, Statut};
 use crate::surfaces::{Coloration, OPACITE_VERRE, TYPES, controle_coupe, plan_de_coupe};
 
@@ -34,16 +42,24 @@ pub enum ChoixSurfaces {
     Blanche,
     Piale,
     Les2,
+    /// Maillage tétraédrique de la séance (`gyroxide mesh`), coloré par jacobien normalisé.
+    Tetras,
 }
 
 impl ChoixSurfaces {
-    const TOUS: [ChoixSurfaces; 3] = [ChoixSurfaces::Blanche, ChoixSurfaces::Piale, ChoixSurfaces::Les2];
+    const TOUS: [ChoixSurfaces; 4] = [
+        ChoixSurfaces::Blanche,
+        ChoixSurfaces::Piale,
+        ChoixSurfaces::Les2,
+        ChoixSurfaces::Tetras,
+    ];
 
     fn noms(self) -> &'static [&'static str] {
         match self {
             ChoixSurfaces::Blanche => &["white"],
             ChoixSurfaces::Piale => &["pial"],
             ChoixSurfaces::Les2 => &["white", "pial"],
+            ChoixSurfaces::Tetras => &[],
         }
     }
 
@@ -52,9 +68,84 @@ impl ChoixSurfaces {
             ChoixSurfaces::Blanche => "blanche",
             ChoixSurfaces::Piale => "piale",
             ChoixSurfaces::Les2 => "blanche + piale",
+            ChoixSurfaces::Tetras => "tétraèdres",
         }
     }
 }
+
+/// Couleur d'une vue : un champ lu (courbure…), ou un indicateur de contrôle calculé à la volée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Couleur {
+    Champ(Coloration),
+    /// Angle minimal des triangles voisins de chaque sommet (°).
+    AngleMin,
+    /// Distance de chaque sommet au plus proche sommet de l'autre surface du même hémisphère (mm).
+    Contacts,
+}
+
+impl Couleur {
+    const TOUTES: [Couleur; 6] = [
+        Couleur::Champ(Coloration::Uni),
+        Couleur::Champ(Coloration::Courbure),
+        Couleur::Champ(Coloration::Profondeur),
+        Couleur::Champ(Coloration::Epaisseur),
+        Couleur::AngleMin,
+        Couleur::Contacts,
+    ];
+
+    fn libelle(self) -> &'static str {
+        match self {
+            Couleur::Champ(c) => c.libelle(),
+            Couleur::AngleMin => "angle minimal des triangles (°)",
+            Couleur::Contacts => "distance à l'autre surface (mm)",
+        }
+    }
+
+    /// Champ lu, et palette divergente ou non.
+    fn champ(self) -> Option<(&'static str, bool)> {
+        match self {
+            Couleur::Champ(c) => c.champ(),
+            _ => None,
+        }
+    }
+
+    fn divergente(self) -> bool {
+        self.champ().is_some_and(|(_, d)| d)
+    }
+
+    /// Palette : celle du champ, ou l'alerte (rouge pour les valeurs basses) pour les indicateurs de contrôle.
+    fn palette(self) -> Palette {
+        match self {
+            Couleur::Champ(_) => Palette::de(self.divergente()),
+            Couleur::AngleMin | Couleur::Contacts => Palette::Alerte,
+        }
+    }
+
+    /// Bornes fixes des indicateurs de contrôle : de 0 à deux fois le seuil du profil, qui tombe au milieu de la
+    /// palette d'alerte (rouge sous le seuil, vert à deux fois le seuil et au-delà).
+    fn bornes_fixes(self, seuils: &SeuilsControle) -> Option<(f32, f32)> {
+        match self {
+            Couleur::Champ(_) => None,
+            Couleur::AngleMin => Some((0.0, 2.0 * seuils.angle_min_deg)),
+            Couleur::Contacts => Some((0.0, 2.0 * seuils.distance_min_mm)),
+        }
+    }
+}
+
+/// Maillage tétraédrique lu, avec ses jacobiens normalisés et une couleur par tétraèdre.
+struct TetrasControles {
+    tetraedres: Tetraedres,
+    jacobiens: Vec<f32>,
+    couleurs: Vec<[u8; 3]>,
+}
+
+/// Bornes de la palette des jacobiens normalisés : de 0 à deux fois le seuil du profil (le seuil au milieu).
+fn bornes_jacobien(seuils: &SeuilsControle) -> (f32, f32) {
+    (0.0, (2.0 * seuils.jacobien_min).clamp(0.05, 1.0))
+}
+
+/// Distance de la caméra à un élément montré depuis la liste du contrôle (mm).
+const DISTANCE_ELEMENT: f32 = 40.0;
 
 /// Hémisphères montrés par une vue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +182,7 @@ pub struct Case {
     pub seance: usize,
     pub surfaces: ChoixSurfaces,
     pub hemi: ChoixHemi,
-    pub coloration: Coloration,
+    pub coloration: Couleur,
 }
 
 /// Une surface lue d'une vue : maillage, champ par sommet s'il est lu et de la bonne taille, type (`white`, `pial`).
@@ -99,6 +190,12 @@ type Morceau = (Arc<Maillage>, Option<Arc<Vec<f32>>>, &'static str);
 
 /// Couleurs déjà calculées : (maillage, champ, borne basse, borne haute).
 type CleCouleurs = (usize, usize, u32, u32);
+
+/// Bord de tétraèdres affiché : maillage lu, plan de coupe, seuil des seuls tétraèdres hors seuil.
+type CleBord = (usize, Option<[u32; 4]>, Option<u32>);
+
+/// Maillage du bord et couleurs par sommet.
+type Bord = (Arc<Maillage>, Arc<Vec<[u8; 3]>>);
 
 /// Nombres de vues proposés.
 const NOMBRES: [usize; 5] = [1, 2, 3, 4, 6];
@@ -127,6 +224,16 @@ pub struct Tableau {
     bornes: BTreeMap<usize, (f32, f32)>,
     couleurs: BTreeMap<CleCouleurs, Arc<Vec<[u8; 3]>>>,
     unies: BTreeMap<[u8; 3], Arc<Vec<[u8; 3]>>>,
+    /// Indicateurs par sommet calculés : (maillage, indicateur, autre surface) → valeurs.
+    indicateurs: BTreeMap<(usize, u8, usize), Arc<Vec<f32>>>,
+    /// Maillages tétraédriques contrôlés, par adresse du maillage lu et bornes de couleur.
+    tetras: BTreeMap<(usize, [u32; 2]), Arc<TetrasControles>>,
+    /// Bords des tétraèdres affichés : (maillage lu, plan de coupe) → maillage et couleurs.
+    bords: BTreeMap<CleBord, Bord>,
+    /// Vues des tétraèdres : seulement ceux sous le seuil de jacobien du profil (sans coupe : on les voit tous).
+    tetras_hors_seuil: bool,
+    /// Indicateurs de la séance de la vue choisie : maillages lus et seuils dont ils viennent.
+    rapport: Option<(Vec<usize>, SeuilsControle, Vec<Mesure>)>,
 }
 
 impl Default for Tableau {
@@ -149,6 +256,11 @@ impl Default for Tableau {
             bornes: BTreeMap::new(),
             couleurs: BTreeMap::new(),
             unies: BTreeMap::new(),
+            indicateurs: BTreeMap::new(),
+            tetras: BTreeMap::new(),
+            bords: BTreeMap::new(),
+            tetras_hors_seuil: false,
+            rapport: None,
         }
     }
 }
@@ -185,7 +297,7 @@ impl Tableau {
             seance: 0,
             surfaces: ChoixSurfaces::Les2,
             hemi: ChoixHemi::Les2,
-            coloration: Coloration::Uni,
+            coloration: Couleur::Champ(Coloration::Uni),
         });
         self.cases = positions
             .into_iter()
@@ -208,6 +320,7 @@ impl Tableau {
         ui: &mut Ui,
         base: &mut Base,
         seances: &[SeanceTableau],
+        seuils: &SeuilsControle,
         rendu: Option<&RenderState>,
         curseur: &mut PointMonde,
     ) {
@@ -228,12 +341,22 @@ impl Tableau {
 
         // Objets de chaque vue, et légendes.
         let mut champs: Vec<Vec<Morceau>> = Vec::new();
+        let mut tetras_vues: Vec<Vec<Arc<TetrasControles>>> = Vec::new();
         let mut attente = Vec::new();
-        for case in &self.cases {
+        for case in self.cases.clone() {
             let mut liste = Vec::new();
+            let mut tetras = Vec::new();
             let mut en_cours = false;
             if let Some(s) = seances.get(seance_effective(case.seance, self.decalage, seances.len())) {
                 for &hemi in case.hemi.hemis() {
+                    if case.surfaces == ChoixSurfaces::Tetras {
+                        match base.volumique(&s.chemins.maillage(hemi)) {
+                            Statut::Pret(m) => tetras.push(self.tetras_controles(&m, seuils)),
+                            Statut::EnCours => en_cours = true,
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let champ = case
                         .coloration
                         .champ()
@@ -241,11 +364,37 @@ impl Tableau {
                     for &nom in case.surfaces.noms() {
                         match base.surface(&s.chemins.surface(nom, Some(hemi))) {
                             Statut::Pret(m) => {
-                                let c = champ
-                                    .as_ref()
-                                    .and_then(Statut::pret)
-                                    .filter(|c| c.len() == m.sommets.len())
-                                    .cloned();
+                                let c = match case.coloration {
+                                    Couleur::Champ(_) => champ
+                                        .as_ref()
+                                        .and_then(Statut::pret)
+                                        .filter(|c| c.len() == m.sommets.len())
+                                        .cloned(),
+                                    Couleur::AngleMin => Some(
+                                        self.indicateurs
+                                            .entry((Arc::as_ptr(&m) as usize, 0, 0))
+                                            .or_insert_with(|| Arc::new(minimum_par_sommet(&m, &angles_minimaux(&m))))
+                                            .clone(),
+                                    ),
+                                    Couleur::Contacts => {
+                                        let autre = if nom == "pial" { "white" } else { "pial" };
+                                        match base.surface(&s.chemins.surface(autre, Some(hemi))) {
+                                            Statut::Pret(a) => Some(
+                                                self.indicateurs
+                                                    .entry((Arc::as_ptr(&m) as usize, 1, Arc::as_ptr(&a) as usize))
+                                                    .or_insert_with(|| {
+                                                        Arc::new(distances_plus_proches(&m.sommets, &a.sommets))
+                                                    })
+                                                    .clone(),
+                                            ),
+                                            Statut::EnCours => {
+                                                en_cours = true;
+                                                None
+                                            }
+                                            _ => None,
+                                        }
+                                    }
+                                };
                                 liste.push((m, c, nom));
                             }
                             Statut::EnCours => en_cours = true,
@@ -255,7 +404,11 @@ impl Tableau {
                 }
             }
             champs.push(liste);
+            tetras_vues.push(tetras);
             attente.push(en_cours);
+        }
+        if self.indicateurs.len() > 64 {
+            self.indicateurs.clear();
         }
         // Bornes des champs : par vue, ou communes aux vues qui montrent le même champ.
         for liste in &champs {
@@ -273,7 +426,7 @@ impl Tableau {
                     Some(acc.map_or((a, z), |(x, y)| (x.min(a), y.max(z))))
                 })
         };
-        let mut communes: BTreeMap<Coloration, (f32, f32)> = BTreeMap::new();
+        let mut communes: BTreeMap<Couleur, (f32, f32)> = BTreeMap::new();
         if self.echelle_commune {
             for (case, liste) in self.cases.iter().zip(&champs) {
                 if let Some(b) = bornes_de(liste, &self.bornes) {
@@ -289,12 +442,14 @@ impl Tableau {
         }
         let mut objets: Vec<Vec<Objet3d>> = Vec::new();
         for (k, (case, liste)) in self.cases.iter().zip(&champs).enumerate() {
-            let divergent = case.coloration.champ().is_some_and(|(_, d)| d);
-            let b = communes
-                .get(&case.coloration)
-                .copied()
-                .or_else(|| bornes_de(liste, &self.bornes))
-                .map(|b| echelle(b, divergent));
+            let divergent = case.coloration.divergente();
+            let b = case.coloration.bornes_fixes(seuils).or_else(|| {
+                communes
+                    .get(&case.coloration)
+                    .copied()
+                    .or_else(|| bornes_de(liste, &self.bornes))
+                    .map(|b| echelle(b, divergent))
+            });
             let mut vue = Vec::new();
             for (m, c, nom) in liste {
                 let couleurs = match (c, b) {
@@ -306,7 +461,7 @@ impl Tableau {
                             bas.to_bits(),
                             haut.to_bits(),
                         ))
-                        .or_insert_with(|| Arc::new(colorer_entre(c, (bas, haut), divergent)))
+                        .or_insert_with(|| Arc::new(colorer_palette(c, (bas, haut), case.coloration.palette())))
                         .clone(),
                     _ => {
                         let couleur = TYPES.iter().find(|t| t.0 == *nom).map_or([200; 3], |t| t.2);
@@ -325,21 +480,70 @@ impl Tableau {
                     },
                 );
             }
-            self.vues[k].legende = b
-                .filter(|_| liste.iter().any(|(_, c, _)| c.is_some()))
-                .map(|bornes| Legende {
-                    titre: case.coloration.libelle().to_owned(),
-                    bornes,
-                    divergente: divergent,
-                });
+            self.vues[k].legende = if case.surfaces == ChoixSurfaces::Tetras {
+                (!tetras_vues[k].is_empty()).then(|| Legende {
+                    titre: "jacobien normalisé des tétraèdres".to_owned(),
+                    bornes: bornes_jacobien(seuils),
+                    palette: Palette::Alerte,
+                })
+            } else {
+                b.filter(|_| liste.iter().any(|(_, c, _)| c.is_some()))
+                    .map(|bornes| Legende {
+                        titre: case.coloration.libelle().to_owned(),
+                        bornes,
+                        palette: case.coloration.palette(),
+                    })
+            };
             objets.push(vue);
         }
-        let tous: Vec<Objet3d> = objets.iter().flatten().cloned().collect();
+        // Plan de coupe commun : boîte des surfaces et des tétraèdres (ceux-ci par leur seule boîte, avant la coupe).
+        let mut boites: Vec<Objet3d> = objets.iter().flatten().cloned().collect();
+        for t in tetras_vues.iter().flatten() {
+            boites.push(Objet3d::new(
+                Arc::new(boite(&t.tetraedres.sommets)),
+                Arc::new(vec![[0; 3]]),
+            ));
+        }
         let plan = self
             .coupe
-            .and_then(|axe| plan_de_coupe(&tous, axe, self.coupe_position, self.coupe_inverse));
+            .and_then(|axe| plan_de_coupe(&boites, axe, self.coupe_position, self.coupe_inverse));
+        // Tétraèdres : coupés « en escalier » (éléments entiers, pas tranchés par le plan du rendu), ou seulement ceux
+        // sous le seuil, entiers.
+        if self.bords.len() > 16 {
+            self.bords.clear();
+        }
+        let filtre = self.tetras_hors_seuil.then_some(seuils.jacobien_min);
+        for (vue, tetras) in objets.iter_mut().zip(&tetras_vues) {
+            for t in tetras {
+                let cle = (
+                    Arc::as_ptr(t) as usize,
+                    plan.filter(|_| filtre.is_none()).map(cle_plan),
+                    filtre.map(f32::to_bits),
+                );
+                let (m, c) = self
+                    .bords
+                    .entry(cle)
+                    .or_insert_with(|| {
+                        let bord = match (filtre, &plan) {
+                            (Some(seuil), _) => t.tetraedres.bord(|k| t.jacobiens[k] < seuil),
+                            (None, Some(p)) => t.tetraedres.coupe(p),
+                            (None, None) => t.tetraedres.bord(|_| true),
+                        };
+                        let couleurs = bord.couleurs(&t.couleurs);
+                        (Arc::new(bord.maillage), Arc::new(couleurs))
+                    })
+                    .clone();
+                let mut objet = Objet3d::new(m, c);
+                objet.coupe = false;
+                vue.push(objet);
+            }
+        }
+        let tous: Vec<Objet3d> = objets.iter().flatten().cloned().collect();
 
         self.panneau(ui, seances, (dmin, dmax));
+        if let Some(p) = self.panneau_controle(ui, base, seances, seuils) {
+            self.montrer(p, curseur);
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             let zone = ui.available_rect_before_wrap();
             let barre = egui::Rect::from_min_max(zone.min, egui::pos2(zone.right(), zone.top() + 26.0));
@@ -368,6 +572,11 @@ impl Tableau {
                 ui.separator();
                 ui.checkbox(&mut self.piale_en_verre, "piale en verre")
                     .on_hover_text("Dans les vues « blanche + piale » : la blanche se voit au travers");
+                if self.cases.iter().any(|c| c.surfaces == ChoixSurfaces::Tetras) {
+                    ui.checkbox(&mut self.tetras_hors_seuil, "hors seuil seuls").on_hover_text(
+                        "Vues des tétraèdres : seulement ceux dont le jacobien normalisé est sous le seuil du profil",
+                    );
+                }
                 ui.separator();
                 controle_coupe(
                     ui,
@@ -435,6 +644,8 @@ impl Tableau {
                             "rendu 3D indisponible"
                         } else if attente[k] {
                             "lecture…"
+                        } else if self.cases[k].surfaces == ChoixSurfaces::Tetras {
+                            "aucun maillage tétraédrique (gyroxide mesh) pour ce choix"
                         } else {
                             "aucune surface pour ce choix"
                         };
@@ -481,6 +692,100 @@ impl Tableau {
                 }
             }
         });
+    }
+
+    /// Maillage tétraédrique contrôlé (jacobiens et couleurs calculés une fois par maillage lu).
+    fn tetras_controles(&mut self, m: &Arc<MaillageVolumique>, seuils: &SeuilsControle) -> Arc<TetrasControles> {
+        if self.tetras.len() > 8 {
+            self.tetras.clear();
+        }
+        let bornes = bornes_jacobien(seuils);
+        self.tetras
+            .entry((Arc::as_ptr(m) as usize, [bornes.0.to_bits(), bornes.1.to_bits()]))
+            .or_insert_with(|| {
+                let jacobiens = jacobiens_normalises(&m.sommets, &m.tetras);
+                let couleurs = colorer_palette(&jacobiens, bornes, Palette::Alerte);
+                Arc::new(TetrasControles {
+                    tetraedres: Tetraedres {
+                        sommets: m.sommets.clone(),
+                        tetras: m.tetras.clone(),
+                    },
+                    jacobiens,
+                    couleurs,
+                })
+            })
+            .clone()
+    }
+
+    /// Montre un point dans toutes les vues : curseur dessus, caméra centrée et rapprochée.
+    fn montrer(&mut self, p: [f32; 3], curseur: &mut PointMonde) {
+        curseur.0 = p.map(f64::from);
+        let viser = |c: &mut Camera| {
+            c.cible = p;
+            c.distance = DISTANCE_ELEMENT;
+        };
+        for v in &mut self.vues {
+            if let Some(c) = &mut v.camera {
+                viser(c);
+            }
+        }
+        if let Some(c) = &mut self.camera {
+            viser(c);
+        }
+    }
+
+    /// Indicateurs de contrôle de la séance `s`, recalculés quand ses maillages lus ou les seuils changent. `None`
+    /// tant qu'une lecture est en cours.
+    fn rapport(&mut self, base: &mut Base, s: &SeanceTableau, seuils: &SeuilsControle) -> Option<&[Mesure]> {
+        let mut lus: Vec<(String, Arc<Maillage>, Option<Arc<Maillage>>)> = Vec::new();
+        let mut volumes: Vec<(String, Arc<TetrasControles>, Arc<MaillageVolumique>)> = Vec::new();
+        let mut en_cours = false;
+        for (hemi, cote) in [("L", "G"), ("R", "D")] {
+            let blanche = match base.surface(&s.chemins.surface("white", Some(hemi))) {
+                Statut::Pret(m) => Some(m),
+                Statut::EnCours => {
+                    en_cours = true;
+                    None
+                }
+                _ => None,
+            };
+            match base.surface(&s.chemins.surface("pial", Some(hemi))) {
+                Statut::Pret(m) => lus.push((format!("piale {cote}"), m, blanche.clone())),
+                Statut::EnCours => en_cours = true,
+                _ => {}
+            }
+            if let Some(b) = blanche {
+                lus.push((format!("blanche {cote}"), b, None));
+            }
+            match base.volumique(&s.chemins.maillage(hemi)) {
+                Statut::Pret(m) => volumes.push((format!("tétraèdres {cote}"), self.tetras_controles(&m, seuils), m)),
+                Statut::EnCours => en_cours = true,
+                _ => {}
+            }
+        }
+        if en_cours {
+            return None;
+        }
+        let cles: Vec<usize> = lus
+            .iter()
+            .map(|(_, m, _)| Arc::as_ptr(m) as usize)
+            .chain(volumes.iter().map(|(_, t, _)| Arc::as_ptr(t) as usize))
+            .collect();
+        let a_jour = self
+            .rapport
+            .as_ref()
+            .is_some_and(|(k, sv, _)| *k == cles && sv == seuils);
+        if !a_jour {
+            let mut mesures = Vec::new();
+            for (objet, m, blanche) in &lus {
+                mesures.extend(mesurer_surface(objet, m, blanche.as_deref(), seuils));
+            }
+            for (objet, t, m) in &volumes {
+                mesures.extend(mesurer_tetras(objet, m, &t.jacobiens, seuils));
+            }
+            self.rapport = Some((cles, seuils.clone(), mesures));
+        }
+        self.rapport.as_ref().map(|(_, _, m)| m.as_slice())
     }
 
     /// Panneau de gauche : disposition et liens, curseur d'âge, réglages de la vue choisie.
@@ -547,7 +852,7 @@ impl Tableau {
                             ui.selectable_value(&mut case.hemi, h, h.libelle());
                         }
                     });
-                    for c in Coloration::TOUTES {
+                    for c in Couleur::TOUTES {
                         ui.radio_value(&mut case.coloration, c, c.libelle());
                     }
                     let modele = *case;
@@ -567,6 +872,77 @@ impl Tableau {
                 });
             });
     }
+
+    /// Panneau de droite : contrôle qualité de la séance de la vue choisie (indicateurs, éléments hors seuil, avis).
+    /// Renvoie la position d'un élément hors seuil cliqué.
+    fn panneau_controle(
+        &mut self,
+        ui: &mut Ui,
+        base: &mut Base,
+        seances: &[SeanceTableau],
+        seuils: &SeuilsControle,
+    ) -> Option<[f32; 3]> {
+        let mut clique = None;
+        let courante = self
+            .cases
+            .get(self.choisie)
+            .map(|c| seance_effective(c.seance, self.decalage, seances.len()));
+        let s = courante.and_then(|i| seances.get(i))?;
+        egui::Panel::right("tableau_controle")
+            .max_size(460.0)
+            .resizable(true)
+            .default_size(320.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.strong(format!("Contrôle qualité · {}", libelle_seance(s)));
+                    ui.label(
+                        RichText::new("séance de la vue choisie ; seuils : table [controle] du profil")
+                            .small()
+                            .color(theme::TEXTE_SECONDAIRE),
+                    );
+                    ui.add_space(4.0);
+                    let Some(mesures) = self.rapport(base, s, seuils) else {
+                        ui.label(RichText::new("lecture des maillages…").color(theme::TEXTE_SECONDAIRE));
+                        return;
+                    };
+                    if mesures.is_empty() {
+                        ui.label(RichText::new("aucun maillage pour cette séance").color(theme::TEXTE_SECONDAIRE));
+                        return;
+                    }
+                    let mesures = mesures.to_vec();
+                    clique = crate::controle::liste(ui, &mesures);
+                    ui.separator();
+                    ui.label(RichText::new("Surfaces").strong());
+                    base.valider_avec(ui, Etape::Surfaces, &s.chemins, &constat(&mesures, Famille::Surfaces));
+                    if mesures.iter().any(|m| m.famille == Famille::Volume) {
+                        ui.separator();
+                        ui.label(RichText::new("Maillage volumique").strong());
+                        base.valider_avec(ui, Etape::Simulation, &s.chemins, &constat(&mesures, Famille::Volume));
+                    }
+                });
+            });
+        clique
+    }
+}
+
+/// Maillage réduit aux deux coins de la boîte des points (pour le plan de coupe commun).
+fn boite(points: &[[f32; 3]]) -> Maillage {
+    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for p in points {
+        for c in 0..3 {
+            min[c] = min[c].min(p[c]);
+            max[c] = max[c].max(p[c]);
+        }
+    }
+    Maillage {
+        sommets: if points.is_empty() { Vec::new() } else { vec![min, max] },
+        ..Maillage::default()
+    }
+}
+
+/// Clé d'un plan de coupe dans un cache.
+fn cle_plan(p: PlanCoupe) -> [u32; 4] {
+    [p.normale[0], p.normale[1], p.normale[2], p.decalage].map(f32::to_bits)
 }
 
 fn libelle_seance(s: &SeanceTableau) -> String {
@@ -601,7 +977,7 @@ mod tests {
                 seance,
                 surfaces: ChoixSurfaces::Piale,
                 hemi: ChoixHemi::Gauche,
-                coloration: Coloration::Uni,
+                coloration: Couleur::Champ(Coloration::Uni),
             })
             .collect();
         assert_eq!(bornes_decalage(&cases, 9), (-8, 8));

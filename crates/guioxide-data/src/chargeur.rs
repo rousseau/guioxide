@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::SystemTime;
 
-use crate::{Maillage, VolumeLu, lire_champ, lire_surface, lire_volume};
+use crate::{Maillage, MaillageVolumique, VolumeLu, lire_champ, lire_surface, lire_volume, lire_vtu};
 
 /// État d'un fichier demandé.
 #[derive(Debug)]
@@ -76,6 +76,22 @@ impl Chargeur<Vec<f32>> {
             limite,
             reveil,
         )
+    }
+}
+
+impl Chargeur<MaillageVolumique> {
+    /// Maillages tétraédriques `.vtu` ; `limite` en octets.
+    pub fn volumiques(limite: usize, reveil: impl Fn() + Send + Sync + 'static) -> Self {
+        let taille = |m: &MaillageVolumique| {
+            m.sommets.len() * 12
+                + m.tetras.len() * 16
+                + m.champs_noeuds
+                    .iter()
+                    .chain(&m.champs_tetras)
+                    .map(|c| c.valeurs.len() * 4)
+                    .sum::<usize>()
+        };
+        Chargeur::new(|c| lire_vtu(c).map_err(|e| e.to_string()), taille, limite, reveil)
     }
 }
 

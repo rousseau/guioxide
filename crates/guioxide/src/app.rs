@@ -1084,8 +1084,13 @@ impl Application {
         let seances: Vec<_> = seances.into_iter().map(|(_, s)| s).collect();
         let derivees = self.sortie.derivees(&ouvert.jeu);
         self.visualisation.suivre(&derivees, i);
-        self.visualisation
-            .tableau(ui, &seances, self.rendu.as_ref(), &mut self.curseur);
+        self.visualisation.tableau(
+            ui,
+            &seances,
+            &self.profil.controle,
+            self.rendu.as_ref(),
+            &mut self.curseur,
+        );
     }
 
     /// Gabarit des onglets d'étape : données de l'étape à gauche, visualiseur au centre, qualité à droite.
@@ -1164,15 +1169,14 @@ impl eframe::App for Application {
                 }
             }
         }
-        // Une validation enregistrée met à jour la ligne du tableau des sessions.
-        if let Some(qc) = self.visualisation.validation_modifiee()
-            && let Some(ligne) = self
-                .ouvert
-                .as_mut()
-                .zip(self.selection)
-                .and_then(|(o, i)| o.lignes.get_mut(i))
+        // Une validation enregistrée met à jour la ligne de sa séance dans le tableau des sessions (celle choisie, ou
+        // une autre séance du sujet validée depuis le tableau).
+        if let Some((chemin, qc)) = self.visualisation.validation_modifiee()
+            && let Some(ouvert) = self.ouvert.as_mut()
+            && let Some(i) =
+                (0..ouvert.lignes.len()).find(|&i| ouvert.chemins(&ouvert.lignes[i], &self.sortie).qc() == chemin)
         {
-            ligne.qc = qc;
+            ouvert.lignes[i].qc = qc;
         }
         for action in actions {
             self.executer(&ctx, action);

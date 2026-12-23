@@ -1,4 +1,5 @@
-//! Palettes de couleurs des champs par sommet : séquentielle (épaisseur) et divergente (courbure, profondeur).
+//! Palettes de couleurs des champs par sommet : séquentielle (épaisseur), divergente (courbure, profondeur), et
+//! d'alerte pour les indicateurs de qualité (rouge pour les valeurs basses, les mauvaises).
 
 /// Points d'appui de la palette séquentielle (viridis, 5 couleurs) : du violet foncé au jaune.
 const SEQUENTIELLE: [[f32; 3]; 5] = [
@@ -11,6 +12,44 @@ const SEQUENTIELLE: [[f32; 3]; 5] = [
 
 /// Palette divergente : bleu, gris clair au centre, rouge.
 const DIVERGENTE: [[f32; 3]; 3] = [[49.0, 99.0, 206.0], [220.0, 220.0, 220.0], [206.0, 61.0, 49.0]];
+
+/// Palette d'alerte : rouge (valeurs basses, à vérifier), orangé, jaune pâle, vert (valeurs hautes, saines).
+const ALERTE: [[f32; 3]; 4] = [
+    [206.0, 61.0, 49.0],
+    [232.0, 150.0, 60.0],
+    [230.0, 214.0, 120.0],
+    [78.0, 196.0, 151.0],
+];
+
+/// Une palette de couleurs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Palette {
+    Sequentielle,
+    /// Symétrique autour du centre (½).
+    Divergente,
+    /// Indicateurs de qualité : rouge en bas, vert en haut.
+    Alerte,
+}
+
+impl Palette {
+    /// Séquentielle ou divergente.
+    pub fn de(divergent: bool) -> Palette {
+        if divergent {
+            Palette::Divergente
+        } else {
+            Palette::Sequentielle
+        }
+    }
+
+    /// `t` ∈ [0, 1] → couleur.
+    pub fn couleur(self, t: f32) -> [u8; 3] {
+        match self {
+            Palette::Sequentielle => sequentielle(t),
+            Palette::Divergente => divergente(t),
+            Palette::Alerte => interpoler(&ALERTE, t),
+        }
+    }
+}
 
 fn interpoler(points: &[[f32; 3]], t: f32) -> [u8; 3] {
     let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.5 };
@@ -59,10 +98,14 @@ pub fn echelle((a, b): (f32, f32), divergent: bool) -> (f32, f32) {
 }
 
 /// Couleurs d'un champ entre des bornes données (échelle commune à plusieurs vues).
-pub fn colorer_entre(valeurs: &[f32], (bas, haut): (f32, f32), divergent: bool) -> Vec<[u8; 3]> {
-    let palette = if divergent { divergente } else { sequentielle };
+pub fn colorer_entre(valeurs: &[f32], bornes: (f32, f32), divergent: bool) -> Vec<[u8; 3]> {
+    colorer_palette(valeurs, bornes, Palette::de(divergent))
+}
+
+/// Couleurs d'un champ entre des bornes données, dans une palette donnée.
+pub fn colorer_palette(valeurs: &[f32], (bas, haut): (f32, f32), palette: Palette) -> Vec<[u8; 3]> {
     let etendue = if haut > bas { haut - bas } else { 1.0 };
-    valeurs.iter().map(|&v| palette((v - bas) / etendue)).collect()
+    valeurs.iter().map(|&v| palette.couleur((v - bas) / etendue)).collect()
 }
 
 #[cfg(test)]

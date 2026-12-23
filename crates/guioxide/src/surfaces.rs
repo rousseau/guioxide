@@ -41,13 +41,6 @@ pub(crate) enum Coloration {
 
 impl Coloration {
     /// Nom du champ (`<prefixe>_hemi-X_<champ>.shape.gii`) et palette divergente ou non.
-    pub(crate) const TOUTES: [Coloration; 4] = [
-        Coloration::Uni,
-        Coloration::Courbure,
-        Coloration::Profondeur,
-        Coloration::Epaisseur,
-    ];
-
     pub(crate) fn champ(self) -> Option<(&'static str, bool)> {
         match self {
             Coloration::Uni => None,
@@ -394,7 +387,7 @@ impl Surfaces {
             self.vue3d.legende = echelle.map(|(bornes, divergente)| Legende {
                 titre: self.coloration.libelle().to_string(),
                 bornes,
-                divergente,
+                palette: guioxide_view::palettes::Palette::de(divergente),
             });
             let rect3d = egui::Rect::from_min_max(egui::pos2(zone.left(), barre.bottom() + 2.0), zone.max);
             match rendu {

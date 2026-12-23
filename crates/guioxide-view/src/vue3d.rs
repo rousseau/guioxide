@@ -67,7 +67,7 @@ impl Objet3d {
 pub struct Legende {
     pub titre: String,
     pub bornes: (f32, f32),
-    pub divergente: bool,
+    pub palette: palettes::Palette,
 }
 
 /// Points de vue prédéfinis.
@@ -377,16 +377,11 @@ pub fn peindre_legende(painter: &egui::Painter, zone: Rect, legende: &Legende) {
     if !zone.contains_rect(barre) {
         return;
     }
-    let palette = if legende.divergente {
-        palettes::divergente
-    } else {
-        palettes::sequentielle
-    };
     let mut maillage = egui::Mesh::default();
     const PAS: usize = 32;
     for i in 0..=PAS {
         let t = i as f32 / PAS as f32;
-        let [r, g, b] = palette(t);
+        let [r, g, b] = legende.palette.couleur(t);
         let y = barre.bottom() - t * barre.height();
         let c = Color32::from_rgb(r, g, b);
         maillage.colored_vertex(egui::pos2(barre.left(), y), c);
@@ -407,7 +402,7 @@ pub fn peindre_legende(painter: &egui::Painter, zone: Rect, legende: &Legende) {
     let police = egui::FontId::proportional(11.0);
     let (bas, haut) = legende.bornes;
     let mut graduations = vec![(0.0, bas), (1.0, haut)];
-    if legende.divergente {
+    if legende.palette == palettes::Palette::Divergente {
         graduations.push((0.5, (bas + haut) / 2.0));
     }
     for (t, v) in graduations {
@@ -431,7 +426,7 @@ pub fn peindre_legende(painter: &egui::Painter, zone: Rect, legende: &Legende) {
 
 /// Valeur de graduation : trois chiffres significatifs, notation scientifique pour les très grands ou petits nombres,
 /// virgule décimale (comme le reste de l'interface).
-fn format_valeur(v: f32) -> String {
+pub fn format_valeur(v: f32) -> String {
     format_point(v).replace('.', ",")
 }
 

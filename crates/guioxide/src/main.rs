@@ -31,6 +31,7 @@ mod capture;
 mod chaine;
 mod cohorte;
 mod comparer;
+mod controle;
 mod dialogue;
 mod essais;
 mod etapes;

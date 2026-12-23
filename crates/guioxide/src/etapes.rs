@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use guioxide_bids::{Avis, CheminsSession, Etape, Evaluation, Qc, Session, cle_qc, lister_derivees, maintenant_iso};
 use guioxide_data::{
-    Chargeur, ErreurDonnees, Etat, Maillage, MouvementCoupe, QualiteCoupe, VolumeLu, lire_geometrie, lire_mouvement,
-    lire_qualite,
+    Chargeur, ErreurDonnees, Etat, Maillage, MaillageVolumique, MouvementCoupe, QualiteCoupe, VolumeLu, lire_geometrie,
+    lire_mouvement, lire_qualite,
 };
 use guioxide_geom::{Affine, PointMonde};
 use guioxide_view::theme;
@@ -158,6 +158,7 @@ pub struct Base {
     volumes: Chargeur<VolumeLu>,
     surfaces: Chargeur<Maillage>,
     champs: Chargeur<Vec<f32>>,
+    volumiques: Chargeur<MaillageVolumique>,
     curseur_place: bool,
     /// Vrai si une lecture était en cours pendant l'image (capture automatique : attendre que tout soit affiché).
     occupe: bool,
@@ -169,6 +170,8 @@ pub struct Base {
 
 /// Validation de la session par l'opérateur (`desc-qc.json`) et brouillons d'avis par étape.
 pub struct Validation {
+    /// `desc-qc.json` lu : la validation suit la séance montrée (le tableau en montre plusieurs).
+    chemin: PathBuf,
     qc: Qc,
     erreur: Option<String>,
     brouillons: BTreeMap<&'static str, (Option<Avis>, String)>,
@@ -224,16 +227,35 @@ impl Base {
         s
     }
 
+    /// Maillage tétraédrique `.vtu`.
+    pub fn volumique(&mut self, chemin: &Path) -> Statut<MaillageVolumique> {
+        let s = statut(&mut self.volumiques, chemin);
+        self.occupe |= matches!(s, Statut::EnCours);
+        s
+    }
+
     /// Panneau de validation d'une étape : avis enregistré, nouvel avis, note, enregistrement dans `desc-qc.json`.
     pub fn valider(&mut self, ui: &mut Ui, etape: Etape, chemins: &CheminsSession) {
-        let v = self.validation.get_or_insert_with(|| match Qc::lire(&chemins.qc()) {
+        self.valider_avec(ui, etape, chemins, "");
+    }
+
+    /// Panneau de validation, avec un constat proposé comme note (contrôle automatique) : il remplit la note d'un
+    /// premier avis, et un bouton le reprend dans la note en cours.
+    pub fn valider_avec(&mut self, ui: &mut Ui, etape: Etape, chemins: &CheminsSession, proposition: &str) {
+        let chemin = chemins.qc();
+        if self.validation.as_ref().is_some_and(|v| v.chemin != chemin) {
+            self.validation = None;
+        }
+        let v = self.validation.get_or_insert_with(|| match Qc::lire(&chemin) {
             Ok(qc) => Validation {
+                chemin: chemin.clone(),
                 qc,
                 erreur: None,
                 brouillons: BTreeMap::new(),
                 modifiee: false,
             },
             Err(e) => Validation {
+                chemin: chemin.clone(),
                 qc: Qc::default(),
                 erreur: Some(e.to_string()),
                 brouillons: BTreeMap::new(),
@@ -268,13 +290,22 @@ impl Base {
         }
         let (avis, note) = v.brouillons.entry(cle).or_insert_with(|| match v.qc.evaluation(etape) {
             Some(e) => (Some(e.avis), e.note.clone()),
-            None => (None, String::new()),
+            None => (None, proposition.to_owned()),
         });
         ui.horizontal(|ui| {
             for a in Avis::TOUS {
                 ui.radio_value(avis, Some(a), a.libelle());
             }
         });
+        if !proposition.is_empty()
+            && note.as_str() != proposition
+            && ui
+                .small_button("reprendre le constat automatique")
+                .on_hover_text(proposition)
+                .clicked()
+        {
+            *note = proposition.to_owned();
+        }
         ui.add(
             egui::TextEdit::multiline(note)
                 .hint_text("note de l'opérateur")
@@ -330,10 +361,11 @@ impl Base {
         }
     }
 
-    /// Validation enregistrée depuis le dernier appel, pour mettre à jour le tableau des sessions.
-    pub fn validation_modifiee(&mut self) -> Option<Qc> {
+    /// Validation enregistrée depuis le dernier appel (son `desc-qc.json` et son contenu), pour mettre à jour la
+    /// ligne de la séance dans le tableau des sessions.
+    pub fn validation_modifiee(&mut self) -> Option<(PathBuf, Qc)> {
         let v = self.validation.as_mut()?;
-        std::mem::take(&mut v.modifiee).then(|| v.qc.clone())
+        std::mem::take(&mut v.modifiee).then(|| (v.chemin.clone(), v.qc.clone()))
     }
 
     /// Place le curseur au centre du premier volume affiché d'une session.
@@ -373,6 +405,7 @@ impl Visualisation {
                 volumes: Chargeur::volumes(CACHE, reveil(ctx)),
                 surfaces: Chargeur::surfaces(CACHE / 4, reveil(ctx)),
                 champs: Chargeur::champs(CACHE / 16, reveil(ctx)),
+                volumiques: Chargeur::volumiques(CACHE / 4, reveil(ctx)),
                 curseur_place: false,
                 occupe: false,
                 validation: None,
@@ -430,7 +463,7 @@ impl Visualisation {
         &mut self.base.operateur
     }
 
-    pub fn validation_modifiee(&mut self) -> Option<guioxide_bids::Qc> {
+    pub fn validation_modifiee(&mut self) -> Option<(PathBuf, guioxide_bids::Qc)> {
         self.base.validation_modifiee()
     }
 
@@ -483,10 +516,11 @@ impl Visualisation {
         &mut self,
         ui: &mut Ui,
         seances: &[crate::tableau::SeanceTableau],
+        seuils: &guioxide_profil::SeuilsControle,
         rendu: Option<&egui_wgpu::RenderState>,
         curseur: &mut PointMonde,
     ) {
-        self.tableau.ui(ui, &mut self.base, seances, rendu, curseur);
+        self.tableau.ui(ui, &mut self.base, seances, seuils, rendu, curseur);
     }
 
     pub fn surfaces(
