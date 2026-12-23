@@ -283,6 +283,7 @@ date	seance	etape	etat	motifs	note	operateur	outil	graine
 
 `motifs` séparés par des virgules ; `graine` : celle de l'ordre de revue tiré au hasard dans Cohorte, sinon vide.
 Le `desc-qc.json` garde le dernier avis ; le journal garde tous les avis, dans l'ordre.
+Un `desc-qc.json` ou un `desc-ajouts.json` illisible n'est jamais remplacé : l'enregistrement échoue avec un message.
 
 ### Fichiers ajoutés à la main
 

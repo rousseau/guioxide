@@ -255,8 +255,9 @@ impl Ajouts {
     }
 
     /// Écrit le fichier de façon atomique (ou le retire s'il n'y a plus d'ajout) ; `racine_guioxide` :
-    /// `derivatives/guioxide`.
+    /// `derivatives/guioxide`. Un fichier présent mais illisible n'est ni remplacé ni retiré : erreur.
     pub fn ecrire(&self, chemin: &Path, racine_guioxide: &Path) -> Result<(), ErreurBids> {
+        Ajouts::lire(chemin).map_err(|e| crate::qc::non_remplace(chemin, &e))?;
         if self.is_empty() {
             return match std::fs::remove_file(chemin) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(ErreurBids::lecture(chemin, e)),
@@ -774,5 +775,11 @@ mod tests {
         std::fs::create_dir_all(chemin.parent().unwrap()).unwrap();
         std::fs::write(&chemin, r#"{"fichiers": [{"chemin": "/x", "role": "hologramme"}]}"#).unwrap();
         assert!(Ajouts::lire(&chemin).unwrap_err().to_string().contains("hologramme"));
+        let abime = std::fs::read_to_string(&chemin).unwrap();
+        for a in [&ajouts, &Ajouts::default()] {
+            let e = a.ecrire(&chemin, &racine).unwrap_err().to_string();
+            assert!(e.contains("rien n'est enregistré"), "{e}");
+            assert_eq!(std::fs::read_to_string(&chemin).unwrap(), abime);
+        }
     }
 }

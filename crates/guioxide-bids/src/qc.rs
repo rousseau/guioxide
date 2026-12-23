@@ -117,7 +117,9 @@ impl Qc {
 
     /// Écrit le fichier de façon atomique (fichier temporaire puis renommage), et le `dataset_description.json` de
     /// `derivatives/guioxide/` s'il manque. `racine_guioxide` : le dossier `derivatives/guioxide`.
+    /// Un fichier présent mais illisible n'est jamais remplacé (il peut contenir d'autres avis) : erreur.
     pub fn ecrire(&self, chemin: &Path, racine_guioxide: &Path) -> Result<(), ErreurBids> {
+        Qc::lire(chemin).map_err(|e| non_remplace(chemin, &e))?;
         assurer_description(racine_guioxide)?;
         let mut objet = serde_json::Map::new();
         for (etape, e) in &self.etapes {
@@ -179,6 +181,19 @@ pub fn journaliser(
         .open(chemin)
         .and_then(|mut f| f.write_all(texte.as_bytes()))
         .map_err(|err| ErreurBids::lecture(chemin, err))
+}
+
+/// Refus de remplacer un fichier illisible.
+pub(crate) fn non_remplace(chemin: &Path, erreur: &ErreurBids) -> ErreurBids {
+    let message = match erreur {
+        ErreurBids::Format { message, .. } => message.clone(),
+        ErreurBids::Lecture { source, .. } => source.to_string(),
+        e => e.to_string(),
+    };
+    ErreurBids::Format {
+        chemin: chemin.to_path_buf(),
+        message: format!("fichier illisible, rien n'est enregistré pour ne pas l'écraser ({message})"),
+    }
 }
 
 /// Écrit `texte` dans `c` de façon atomique (fichier temporaire puis renommage), dossiers créés.
@@ -315,5 +330,13 @@ mod tests {
 
         std::fs::write(&chemin, r#"{"examen": {"etat": "peut-etre"}}"#).unwrap();
         assert!(Qc::lire(&chemin).unwrap_err().to_string().contains("peut-etre"));
+
+        // Fichier illisible (état inconnu, JSON coupé) : enregistrer échoue et le laisse tel quel.
+        for abime in [r#"{"examen": {"etat": "peut-etre"}}"#, r#"{"examen": {"etat": "val"#] {
+            std::fs::write(&chemin, abime).unwrap();
+            let e = qc.ecrire(&chemin, &racine).unwrap_err().to_string();
+            assert!(e.contains("rien n'est enregistré"), "{e}");
+            assert_eq!(std::fs::read_to_string(&chemin).unwrap(), abime);
+        }
     }
 }
