@@ -181,6 +181,159 @@ fn normaliser(a: [f32; 3]) -> [f32; 3] {
     if n > 0.0 { a.map(|x| x / n) } else { a }
 }
 
+/// Surface d'une étiquette d'une segmentation (voxels égaux à `etiquette`), en coordonnées du monde : « surface nets »
+/// (un sommet par cellule de 2 × 2 × 2 voxels traversée par le bord, au milieu des arêtes coupées, des quadrilatères
+/// entre cellules voisines), lissée par Taubin. Surface fermée, orientée vers l'extérieur ; maillage vide si
+/// l'étiquette est absente. Affichage seulement : ce n'est pas un maillage de calcul.
+pub fn surface_etiquette(volume: &guioxide_geom::Volume, etiquette: u32, lissage: usize) -> Maillage {
+    let [nx, ny, nz] = volume.dims();
+    let v = volume.voxels();
+    let dedans = |i: isize, j: isize, k: isize| {
+        i >= 0
+            && j >= 0
+            && k >= 0
+            && (i as usize) < nx
+            && (j as usize) < ny
+            && (k as usize) < nz
+            && v[i as usize + nx * (j as usize + ny * k as usize)].round() as i64 == i64::from(etiquette)
+    };
+    // Cellule q (de −1 à n − 1 sur chaque axe) : coins q + {0, 1}³.
+    let (cx, cy) = (nx + 1, ny + 1);
+    let cellule = |i: isize, j: isize, k: isize| (i + 1) as usize + cx * ((j + 1) as usize + cy * (k + 1) as usize);
+    let mut indice: HashMap<usize, u32> = HashMap::new();
+    let mut m = Maillage::default();
+    const COINS: [[isize; 3]; 8] = [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [1, 1, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [0, 1, 1],
+        [1, 1, 1],
+    ];
+    const ARETES: [(usize, usize); 12] = [
+        (0, 1),
+        (2, 3),
+        (4, 5),
+        (6, 7),
+        (0, 2),
+        (1, 3),
+        (4, 6),
+        (5, 7),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+    let mut sommet = |m: &mut Maillage, i: isize, j: isize, k: isize| -> u32 {
+        *indice.entry(cellule(i, j, k)).or_insert_with(|| {
+            let etat: [bool; 8] = COINS.map(|c| dedans(i + c[0], j + c[1], k + c[2]));
+            let (mut s, mut n) = ([0.0f32; 3], 0.0f32);
+            for (a, b) in ARETES {
+                if etat[a] != etat[b] {
+                    for c in 0..3 {
+                        s[c] += (COINS[a][c] + COINS[b][c]) as f32 / 2.0;
+                    }
+                    n += 1.0;
+                }
+            }
+            let n = n.max(1.0);
+            m.sommets
+                .push([i as f32 + s[0] / n, j as f32 + s[1] / n, k as f32 + s[2] / n]);
+            (m.sommets.len() - 1) as u32
+        })
+    };
+    // Une face par paire de voxels voisins (p, p + e_a) dont un seul est dedans, entre les 4 cellules qui partagent
+    // leur face commune ; (a, b, c) en ordre direct, sens donné par le côté qui est dedans.
+    for k in -1..nz as isize {
+        for j in -1..ny as isize {
+            for i in -1..nx as isize {
+                let p = [i, j, k];
+                let ici = dedans(i, j, k);
+                for a in 0..3 {
+                    let mut q = p;
+                    q[a] += 1;
+                    let la = dedans(q[0], q[1], q[2]);
+                    if ici == la {
+                        continue;
+                    }
+                    let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+                    let coin = |db: isize, dc: isize| {
+                        let mut r = p;
+                        r[b] += db - 1;
+                        r[c] += dc - 1;
+                        r
+                    };
+                    let cs = [coin(0, 0), coin(1, 0), coin(1, 1), coin(0, 1)];
+                    if cs
+                        .iter()
+                        .any(|r| r.iter().zip([nx, ny, nz]).any(|(&x, n)| x < -1 || x >= n as isize))
+                    {
+                        continue;
+                    }
+                    let s = cs.map(|r| sommet(&mut m, r[0], r[1], r[2]));
+                    let quad = if ici { s } else { [s[3], s[2], s[1], s[0]] };
+                    m.faces.push([quad[0], quad[1], quad[2]]);
+                    m.faces.push([quad[0], quad[2], quad[3]]);
+                }
+            }
+        }
+    }
+    lisser_taubin(&mut m, lissage);
+    // Voxel → monde ; une affine qui retourne l'espace retourne aussi les faces.
+    for p in &mut m.sommets {
+        *p = volume.vers_monde(p.map(f64::from)).map(|x| x as f32);
+    }
+    let a = volume.affine();
+    let col = |c: usize| a.colonne(c);
+    let (u, w, z) = (col(0), col(1), col(2));
+    let det =
+        u[0] * (w[1] * z[2] - w[2] * z[1]) - u[1] * (w[0] * z[2] - w[2] * z[0]) + u[2] * (w[0] * z[1] - w[1] * z[0]);
+    if det < 0.0 {
+        for f in &mut m.faces {
+            f.swap(1, 2);
+        }
+    }
+    m
+}
+
+/// Lissage de Taubin (λ = 0,5, μ = −0,53) : adoucit les marches sans rétrécir la surface.
+fn lisser_taubin(m: &mut Maillage, iterations: usize) {
+    let n = m.sommets.len();
+    let mut voisins: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for f in &m.faces {
+        for (a, b) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+            voisins[a as usize].push(b);
+            voisins[b as usize].push(a);
+        }
+    }
+    for v in &mut voisins {
+        v.sort_unstable();
+        v.dedup();
+    }
+    for _ in 0..iterations {
+        for facteur in [0.5f32, -0.53] {
+            let anciens = m.sommets.clone();
+            for (i, p) in m.sommets.iter_mut().enumerate() {
+                let vs = &voisins[i];
+                if vs.is_empty() {
+                    continue;
+                }
+                let mut moyenne = [0.0f32; 3];
+                for &j in vs {
+                    for c in 0..3 {
+                        moyenne[c] += anciens[j as usize][c];
+                    }
+                }
+                for c in 0..3 {
+                    p[c] += facteur * (moyenne[c] / vs.len() as f32 - anciens[i][c]);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +432,54 @@ mod tests {
             assert!((p[2].abs() - 1.0).abs() < 1e-6);
             assert!((norme([p[0], p[1], 0.0]) - 0.1).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn surface_d_une_etiquette_fermee_et_orientee() {
+        // Boule de rayon 5 voxels (étiquette 2) dans un volume 16³ de voxels de 0,5 mm.
+        let n = 16usize;
+        let mut v = vec![0.0f32; n * n * n];
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    let d = [i, j, k].map(|x| x as f32 - 7.5);
+                    if d.iter().map(|x| x * x).sum::<f32>() < 25.0 {
+                        v[i + n * (j + n * k)] = 2.0;
+                    }
+                }
+            }
+        }
+        let mut a = guioxide_geom::Affine::IDENTITE;
+        for c in 0..3 {
+            a.0[c][c] = 0.5;
+        }
+        let vol = guioxide_geom::Volume::new([n; 3], a, v).unwrap();
+        let m = surface_etiquette(&vol, 2, 5);
+        assert!(surface_etiquette(&vol, 7, 5).faces.is_empty());
+        // Fermée : chaque arête dans exactement deux faces, de sens opposés.
+        let mut aretes = HashMap::new();
+        for f in &m.faces {
+            for (x, y) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+                *aretes.entry((x, y)).or_insert(0) += 1;
+            }
+        }
+        assert!(
+            aretes
+                .iter()
+                .all(|(&(x, y), &c)| c == 1 && aretes.get(&(y, x)) == Some(&1))
+        );
+        // Orientée vers l'extérieur : volume signé positif, proche de celui de la boule (r = 2,5 mm).
+        let volume: f32 = m
+            .faces
+            .iter()
+            .map(|f| {
+                let [p, q, r] = f.map(|i| m.sommets[i as usize]);
+                (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0])
+                    + p[2] * (q[0] * r[1] - q[1] * r[0]))
+                    / 6.0
+            })
+            .sum();
+        let boule = 4.0 / 3.0 * std::f32::consts::PI * 2.5f32.powi(3);
+        assert!((volume / boule - 1.0).abs() < 0.2, "{volume} vs {boule}");
     }
 }

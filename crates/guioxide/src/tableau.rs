@@ -38,6 +38,8 @@ pub struct SeanceTableau {
     pub libelle: String,
     /// Âge mis en forme avec l'unité du profil.
     pub age: Option<String>,
+    /// Âge en nombre, dans l'unité du profil (esquisses : couleur par âge).
+    pub age_valeur: Option<f64>,
     pub chemins: CheminsSession,
 }
 
