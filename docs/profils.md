@@ -7,6 +7,7 @@ Un profil dit ce que la population change à l'interface, sans code propre à ch
 - **l'âge** : colonne lue dans `sub-*_sessions.tsv` ou `participants.tsv`, unité, décimales, en-tête de colonne ;
 - **les contrastes** attendus (le premier est celui de la chaîne) ;
 - **les motifs** proposés quand une étape est « à revoir » ou « rejetée » (espace Cohorte) ;
+- **les seuils du contrôle qualité** des maillages (onglet Tableau), table `[controle]` facultative ;
 - **la barre d'étapes** : ordre, nom, outil de chaque étape, et la *vue* (l'écran) qui la montre.
 
 Le crate `guioxide-profil` (sans egui) lit et valide les profils ; les profils intégrés sont dans
@@ -53,6 +54,16 @@ unite = "ans"
 libelle = "âge à l'examen"
 abrege = "Âge"                    # en-tête de colonne (défaut : « Âge »)
 decimales = 0                     # défaut : 1
+
+[controle]                        # facultatif ; valeurs par défaut (provisoires) ci-dessous
+angle_min_deg = 15.0              # triangle aplati sous cet angle (°)
+angles_faibles_max_pct = 0.5      # part tolérée de triangles aplatis (%)
+euler = 2                         # caractéristique d'Euler attendue par surface d'hémisphère
+distance_min_mm = 0.2             # contact piale–blanche sous cette distance (mm)
+contacts_max_pct = 10.0           # part tolérée de sommets de la piale en contact (%)
+jacobien_min = 0.2                # tétraèdre aplati sous ce jacobien normalisé
+jacobiens_faibles_max_pct = 10.0  # part tolérée de tétraèdres aplatis (%)
+tetras_retournes_max = 0          # tétraèdres retournés tolérés
 
 [[etapes]]
 vue = "examen"                    # examen, reconstruction, surfaces, simulation ; acquisition-ulf, super-resolution

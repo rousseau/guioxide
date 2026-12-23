@@ -179,7 +179,49 @@ pub struct Profil {
     /// Motifs proposés à la validation (« à revoir », « rejeté ») : touches 1 à 9 dans l'espace Cohorte.
     #[serde(default)]
     pub motifs: Vec<String>,
+    /// Seuils du tableau de contrôle qualité (table `[controle]`, facultative : valeurs par défaut sinon).
+    #[serde(default)]
+    pub controle: SeuilsControle,
     pub etapes: Vec<EtapeProfil>,
+}
+
+/// Seuils du tableau de contrôle qualité des maillages. Un indicateur au-delà de son seuil est signalé, ses éléments
+/// sont listés, et il est proposé dans la note de l'avis (`qc.tsv`). Les valeurs par défaut sont provisoires (choix
+/// des maquettes du 17 décembre 2026).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SeuilsControle {
+    /// Angle sous lequel un triangle est dit aplati (degrés).
+    pub angle_min_deg: f32,
+    /// Part tolérée de triangles aplatis (%).
+    pub angles_faibles_max_pct: f32,
+    /// Caractéristique d'Euler attendue de chaque surface d'un hémisphère (2 : sphère).
+    pub euler: i64,
+    /// Distance piale → blanche sous laquelle un sommet est dit en contact (mm).
+    pub distance_min_mm: f32,
+    /// Part tolérée de sommets de la piale en contact avec la blanche (%).
+    pub contacts_max_pct: f32,
+    /// Jacobien normalisé sous lequel un tétraèdre est dit aplati.
+    pub jacobien_min: f32,
+    /// Part tolérée de tétraèdres aplatis (%).
+    pub jacobiens_faibles_max_pct: f32,
+    /// Nombre toléré de tétraèdres retournés (jacobien ≤ 0).
+    pub tetras_retournes_max: usize,
+}
+
+impl Default for SeuilsControle {
+    fn default() -> Self {
+        SeuilsControle {
+            angle_min_deg: 15.0,
+            angles_faibles_max_pct: 0.5,
+            euler: 2,
+            distance_min_mm: 0.2,
+            contacts_max_pct: 10.0,
+            jacobien_min: 0.2,
+            jacobiens_faibles_max_pct: 10.0,
+            tetras_retournes_max: 0,
+        }
+    }
 }
 
 impl Profil {
@@ -243,6 +285,22 @@ impl Profil {
             && (age.colonne.trim().is_empty() || age.decimales > 3)
         {
             return Err(invalide("âge : colonne non vide, au plus 3 décimales".into()));
+        }
+        let c = &self.controle;
+        let parts = [
+            c.angles_faibles_max_pct,
+            c.contacts_max_pct,
+            c.jacobiens_faibles_max_pct,
+        ];
+        if !(0.0..90.0).contains(&c.angle_min_deg)
+            || c.distance_min_mm.is_nan()
+            || c.distance_min_mm < 0.0
+            || !(-1.0..=1.0).contains(&c.jacobien_min)
+            || parts.iter().any(|p| !(0.0..=100.0).contains(p))
+        {
+            return Err(invalide(
+                "contrôle : angle de 0 à 90°, distance ≥ 0, jacobien de −1 à 1, parts de 0 à 100 %".into(),
+            ));
         }
         if self.donnees == Donnees::Bids && self.contrastes.is_empty() {
             return Err(invalide("un profil BIDS nomme au moins un contraste".into()));
@@ -380,6 +438,23 @@ mod tests {
                 .to_string()
                 .contains("virgule")
         );
+    }
+
+    #[test]
+    fn seuils_du_controle_qualite() {
+        assert_eq!(Profil::foetal().controle, SeuilsControle::default());
+        assert_eq!(
+            Profil::ulf().controle,
+            SeuilsControle::default(),
+            "table absente : valeurs par défaut"
+        );
+        let texte = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/profils/foetal.toml")).unwrap();
+        let autre = texte.replace("angle_min_deg = 15.0", "angle_min_deg = 20.0");
+        assert_eq!(Profil::depuis_toml(&autre).unwrap().controle.angle_min_deg, 20.0);
+        let faux = texte.replace("contacts_max_pct = 10.0", "contacts_max_pct = 140.0");
+        assert!(Profil::depuis_toml(&faux).unwrap_err().to_string().contains("contrôle"));
+        let inconnu = texte.replace("euler = 2", "euler = 2\nchi = 2");
+        assert!(Profil::depuis_toml(&inconnu).is_err(), "clé inconnue refusée");
     }
 
     #[test]

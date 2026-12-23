@@ -208,7 +208,25 @@ surfaces à la fois, pour comparer les tailles), plan de coupe, curseur monde, �
 Le **curseur d'âge** décale toutes les vues ensemble le long des séances. Clic sur le titre d'une vue : ses réglages
 (séance, blanche/piale, hémisphère, coloration) passent dans le panneau de gauche ; « appliquer à toutes les vues ».
 `guioxide <jeu> --session <texte> --onglet tableau` l'ouvre directement. C'est le cadre des tableaux de contrôle
-qualité et de neurosciences à venir.
+qualité et de neurosciences.
+
+**Contrôle qualité** (E163). Chaque vue peut aussi montrer :
+
+- deux couleurs calculées à la volée : l'**angle minimal des triangles** voisins de chaque sommet, et la **distance à
+  l'autre surface** du même hémisphère (piale ↔ blanche, au plus proche sommet) ; palette d'alerte de 0 à deux fois
+  le seuil du profil, le seuil au milieu (rouge en dessous) ;
+- les **tétraèdres** de `gyroxide mesh` (`desc-tetgen_tet.vtu`), colorés par **jacobien normalisé** (« scaled
+  Jacobian », rapporté à l'orientation majoritaire : ≤ 0 = retourné), coupés en escalier par le plan commun, ou
+  seulement ceux **hors seuil** (case de la barre).
+
+Le panneau de droite contrôle la séance de la vue choisie : pour chaque piale, blanche et maillage tétraédrique, la
+caractéristique d'Euler, la part de triangles aplatis, la part de sommets de la piale en contact avec la blanche, les
+tétraèdres retournés et la part de jacobiens faibles, chacun jugé par les seuils de la table `[controle]` du profil
+(✓ ou ⚠), avec son histogramme (seuil en trait). Les éléments hors seuil sont listés, les pires d'abord : un clic place
+le curseur sur l'élément et y porte la caméra de toutes les vues. En bas, l'avis de l'étape Surfaces (et de la
+Simulation s'il y a des tétraèdres) : un premier avis reçoit le constat automatique (indicateurs hors seuil) comme note,
+qu'on garde ou corrige ; il est écrit dans `desc-qc.json` et `qc.tsv` comme ailleurs. Rien d'autre n'est écrit : ces
+indicateurs sont recalculés à chaque ouverture.
 
 ## 4 · Simulation
 
