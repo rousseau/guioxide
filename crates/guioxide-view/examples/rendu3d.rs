@@ -4,7 +4,7 @@
 //! cargo run --release -p guioxide-view --example rendu3d -- <sortie.ppm> <surface.surf.gii>
 //!     [--champ <champ.shape.gii>] [--divergent] [--vue laterale|mediale|dorsale] [--droite]
 //!     [--verre <contexte.surf.gii>] [--opacite 0.25] [--coupe nx,ny,nz] [--glyphes <pas>]
-//!     [--tets <maillage.mesh>]
+//!     [--tets <maillage.mesh|maillage.vtu>] [--champ-tets <nom>]
 //! ```
 //!
 //! Le champ, s'il est donné, colore la surface (palette séquentielle, ou divergente avec `--divergent`).
@@ -12,12 +12,14 @@
 //! normale donnée passant par le centre de la boîte ; `--glyphes` dessine les normales d'un sommet sur `pas`.
 //! `--tets` remplace la surface (donner `-`) par le bord d'un maillage tétraédrique au format texte de gyroxide
 //! (nombre de nœuds, nœuds, nombre de tétraèdres, « drapeau a b c d » indicés à partir de 1), coloré par le volume de
-//! chaque tétraèdre rapporté à la médiane (rouge : retourné par rapport à l'orientation majoritaire).
+//! chaque tétraèdre rapporté à la médiane (rouge : retourné par rapport à l'orientation majoritaire). Un `.vtu` est lu
+//! par `guioxide_data::lire_vtu` ; `--champ-tets` colore alors par un de ses champs (par tétraèdre, ou moyenne des
+//! nœuds ; plusieurs composantes : norme, ou von Mises pour un tenseur).
 
 use std::sync::Arc;
 
 use egui_wgpu::wgpu;
-use guioxide_data::{Maillage, lire_champ, lire_surface};
+use guioxide_data::{Maillage, lire_champ, lire_surface, lire_vtu};
 use guioxide_view::geometrie3d::{PlanCoupe, Tetraedres, glyphes};
 use guioxide_view::palettes::{colorer, sequentielle};
 use guioxide_view::vue3d::{Objet3d, Rendu3d, VuePredefinie, normales};
@@ -33,7 +35,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (Some(sortie), Some(surface)) = (args.first(), args.get(1)) else {
         return Err("usage : rendu3d <sortie.ppm> <surface.surf.gii> [options]".into());
     };
-    let tets = option("--tets").map(|f| lire_tets(&f)).transpose()?;
+    let mut champ_tets: Option<Vec<f32>> = None;
+    let tets = match option("--tets") {
+        Some(f) if f.ends_with(".vtu") => {
+            let debut = std::time::Instant::now();
+            let v = lire_vtu(f.as_ref())?;
+            eprintln!(
+                "{f} : {} nœuds, {} tétraèdres, champs par nœud {:?}, par tétraèdre {:?}, lu en {:.1?}",
+                v.sommets.len(),
+                v.tetras.len(),
+                v.champs_noeuds
+                    .iter()
+                    .map(|c| (&c.nom, c.composantes))
+                    .collect::<Vec<_>>(),
+                v.champs_tetras
+                    .iter()
+                    .map(|c| (&c.nom, c.composantes))
+                    .collect::<Vec<_>>(),
+                debut.elapsed()
+            );
+            for c in v.champs_noeuds.iter().chain(&v.champs_tetras) {
+                let x = c.scalaire();
+                eprintln!(
+                    "  {} : moyenne (norme ou von Mises) {:.6}",
+                    c.nom,
+                    x.iter().map(|&v| v as f64).sum::<f64>() / x.len() as f64
+                );
+            }
+            if let Some(nom) = option("--champ-tets") {
+                champ_tets = Some(match (v.champ_tetras(&nom), v.champ_noeuds(&nom)) {
+                    (Some(c), _) => c.scalaire(),
+                    (None, Some(c)) => {
+                        let x = c.scalaire();
+                        v.tetras
+                            .iter()
+                            .map(|t| t.iter().map(|&i| x[i as usize]).sum::<f32>() / 4.0)
+                            .collect()
+                    }
+                    _ => return Err(format!("champ {nom} absent du .vtu").into()),
+                });
+            }
+            Some(Tetraedres {
+                sommets: v.sommets,
+                tetras: v.tetras,
+            })
+        }
+        Some(f) => Some(lire_tets(&f)?),
+        None => None,
+    };
     let boite_de = |m: &Maillage| m.boite();
     let mut objets = Vec::new();
     let mut boite = None;
@@ -87,16 +136,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut tries: Vec<f32> = volumes.iter().map(|v| v.abs()).collect();
         tries.sort_by(f32::total_cmp);
         let mediane = tries[tries.len() / 2];
-        let couleurs: Vec<[u8; 3]> = volumes
-            .iter()
-            .map(|&v| {
-                if v <= 0.0 {
-                    [0xFF, 0x30, 0x30]
-                } else {
-                    sequentielle((v / mediane).ln() / 4.0 + 0.5)
-                }
-            })
-            .collect();
+        let couleurs: Vec<[u8; 3]> = match &champ_tets {
+            Some(c) => colorer(c, false).0,
+            None => volumes
+                .iter()
+                .map(|&v| {
+                    if v <= 0.0 {
+                        [0xFF, 0x30, 0x30]
+                    } else {
+                        sequentielle((v / mediane).ln() / 4.0 + 0.5)
+                    }
+                })
+                .collect(),
+        };
         eprintln!(
             "{} tétraèdres, {} retournés",
             volumes.len(),
