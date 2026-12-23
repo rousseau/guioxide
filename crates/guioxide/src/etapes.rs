@@ -406,6 +406,7 @@ pub struct Visualisation {
     comparer: crate::comparer::Comparer,
     /// Tableau de vues liées : gardé d'une séance à l'autre du sujet.
     tableau: crate::tableau::Tableau,
+    esquisses: crate::esquisses::Esquisses,
     /// Le prochain changement de session vient de [`Visualisation::rafraichir`] : garder le curseur.
     garder_curseur: bool,
 }
@@ -438,6 +439,7 @@ impl Visualisation {
             ulf: EcranUlf::default(),
             comparer: crate::comparer::Comparer::default(),
             tableau: crate::tableau::Tableau::default(),
+            esquisses: crate::esquisses::Esquisses::default(),
             garder_curseur: false,
         }
     }
@@ -539,6 +541,16 @@ impl Visualisation {
         curseur: &mut PointMonde,
     ) {
         self.tableau.ui(ui, &mut self.base, seances, seuils, rendu, curseur);
+    }
+
+    pub fn esquisses(
+        &mut self,
+        ui: &mut Ui,
+        seances: &[crate::tableau::SeanceTableau],
+        rendu: Option<&egui_wgpu::RenderState>,
+        curseur: &mut PointMonde,
+    ) {
+        self.esquisses.ui(ui, &mut self.base, seances, rendu, curseur);
     }
 
     pub fn surfaces(

@@ -245,6 +245,27 @@ couleurs et aux tétraèdres ; guioxide les lit et les échantillonne, il ne les
 Tant que surfoxide et gyroxide n'écrivent pas ces couches, `scripts/adaptateur-maquette/adaptateur.py` (temporaire)
 les écrit dans `derivatives/adaptateur-maquette/`, que guioxide lit en dernier recours.
 
+## Esquisses (Examiner)
+
+L'onglet **Esquisses** montre les séances du sujet choisi (les mêmes que le Tableau, triées par âge) dans la grammaire
+des visualisations SIAM : fond sombre, contexte en verre, couleur par âge ou par étiquette. Trois esquisses :
+
+- **anneaux de croissance** : les piales de toutes les séances superposées sur leur centre (sans recalage), colorées
+  par âge ; la séance choisie (curseur, ◀ ▶) est opaque, les autres en verre ;
+- **constellation** : les mêmes piales côte à côte, dans l'ordre des âges, à leur taille réelle ;
+- **atlas éclaté** : chaque étiquette de la segmentation de la séance choisie en surface (« surface nets » lissée,
+  pour l'affichage seulement), rangées côte à côte (tissus emboîtés) ou écartées du centre (régions d'un atlas),
+  avec un curseur d'écartement.
+
+« exporter la scène (.glb) » écrit la scène en glTF binaire (mètres, y vers le haut, couleurs par sommet, matériaux
+opaque ou verre) dans `derivatives/guioxide/sub-X/ses-Y/anat/sub-X_ses-Y_desc-<esquisse>_scene.glb`.
+`scripts/blender/rendu_glb.py` en fait une belle image (ou une orbite, `--tour N`) :
+
+    blender --background --python scripts/blender/rendu_glb.py -- scene.glb image.png [--tour 120]
+
+`guioxide <jeu> --session <texte> --onglet esquisses` ouvre l'onglet directement. Les coupes SVR qui se rangent
+attendent les transformations de coupes de medoxide.
+
 ## 4 · Simulation
 
 - **Gauche** : runs de la session (`run-<label>`) avec état (`status.json`) ; paramètres du run

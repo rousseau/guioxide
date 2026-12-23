@@ -1,10 +1,11 @@
 //! `guioxide-view` : apparence et widgets de visualisation de guioxide.
 //!
 //! Thème, polices, pastilles d'état, vues de coupe et triplanaire, vue 3D (verre, plan de coupe, légende) et sa géométrie (tétraèdres coupés,
-//! glyphes).
+//! glyphes, surfaces des étiquettes) et export glTF.
 
 pub mod coupe;
 pub mod geometrie3d;
+pub mod gltf;
 pub mod palettes;
 pub mod polices;
 pub mod theme;

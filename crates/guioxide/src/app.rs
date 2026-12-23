@@ -47,10 +47,14 @@ pub enum Onglet {
     Benchmark,
     /// Tableau de vues 3D liées sur les séances du sujet choisi (espace Examiner).
     Tableau,
+    /// Esquisses (anneaux de croissance, constellation, atlas éclaté) du sujet choisi (espace Examiner).
+    Esquisses,
 }
 
 /// Valeur de `--onglet tableau` (les étapes sont numérotées à partir de 1).
 pub const ONGLET_TABLEAU: u8 = 0;
+/// Valeur de `--onglet esquisses`.
+pub const ONGLET_ESQUISSES: u8 = 255;
 
 pub struct Application {
     /// Dernier onglet d'Examiner, pour y revenir depuis un autre espace.
@@ -240,6 +244,7 @@ impl Application {
         });
         self.onglet = match numero {
             Some(ONGLET_TABLEAU) => Onglet::Tableau,
+            Some(ONGLET_ESQUISSES) => Onglet::Esquisses,
             n => n
                 .and_then(|n| ouvert.profil.etape(n))
                 .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue)),
@@ -429,6 +434,7 @@ impl Application {
                     };
                     self.onglet = match self.onglet_initial.take() {
                         Some(ONGLET_TABLEAU) => Onglet::Tableau,
+                        Some(ONGLET_ESQUISSES) => Onglet::Esquisses,
                         n => n
                             .and_then(|n| ouvert.profil.etape(n))
                             .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue)),
@@ -581,7 +587,7 @@ impl Application {
             Onglet::Comparer => Espace::Comparer,
             Onglet::Cohorte => Espace::Cohorte,
             Onglet::Benchmark => Espace::Simuler,
-            Onglet::Tableau => Espace::Examiner,
+            Onglet::Tableau | Onglet::Esquisses => Espace::Examiner,
         }
     }
 
@@ -795,7 +801,12 @@ impl Application {
     fn barre_pied(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let outil = match self.onglet {
-                Onglet::Ouverture | Onglet::Comparer | Onglet::Cohorte | Onglet::Benchmark | Onglet::Tableau => {
+                Onglet::Ouverture
+                | Onglet::Comparer
+                | Onglet::Cohorte
+                | Onglet::Benchmark
+                | Onglet::Tableau
+                | Onglet::Esquisses => {
                     concat!("guioxide ", env!("CARGO_PKG_VERSION"))
                 }
                 Onglet::Vue(vue) => self
@@ -1043,6 +1054,16 @@ impl Application {
 
     /// Tableau sur les séances du sujet choisi, triées par âge (sans âge : à la fin, dans l'ordre du jeu).
     fn ecran_tableau(&mut self, ui: &mut Ui) {
+        self.ecran_sujet(ui, false);
+    }
+
+    /// Esquisses sur les mêmes séances que le tableau.
+    fn ecran_esquisses(&mut self, ui: &mut Ui) {
+        self.ecran_sujet(ui, true);
+    }
+
+    /// Séances du sujet choisi, triées par âge, montrées dans le tableau ou dans les esquisses.
+    fn ecran_sujet(&mut self, ui: &mut Ui, esquisses: bool) {
         let Some((ouvert, ligne, i)) = self
             .ouvert
             .as_ref()
@@ -1069,6 +1090,7 @@ impl Application {
                 let seance = crate::tableau::SeanceTableau {
                     libelle: session.id.clone().unwrap_or_else(|| sujet.id.clone()),
                     age: session.age.map(|a| self.profil.format_age(a)),
+                    age_valeur: session.age,
                     chemins: ouvert.chemins(l, &self.sortie),
                 };
                 (session.age, seance)
@@ -1084,6 +1106,11 @@ impl Application {
         let seances: Vec<_> = seances.into_iter().map(|(_, s)| s).collect();
         let derivees = self.sortie.derivees(&ouvert.jeu);
         self.visualisation.suivre(&derivees, i);
+        if esquisses {
+            self.visualisation
+                .esquisses(ui, &seances, self.rendu.as_ref(), &mut self.curseur);
+            return;
+        }
         self.visualisation.tableau(
             ui,
             &seances,
@@ -1163,6 +1190,7 @@ impl eframe::App for Application {
             Onglet::Comparer => self.ecran_comparer(ui),
             Onglet::Cohorte => self.ecran_cohorte(ui),
             Onglet::Tableau => self.ecran_tableau(ui),
+            Onglet::Esquisses => self.ecran_esquisses(ui),
             Onglet::Benchmark => {
                 if let Some(action) = self.benchmark.ui(ui) {
                     self.action_benchmark(&ctx, action);
@@ -1451,6 +1479,8 @@ fn etapes(
         ui.separator();
         ui.selectable_value(onglet, Onglet::Tableau, "Tableau")
             .on_hover_text("vues 3D liées des surfaces du sujet, une séance par vue (caméra, coupe, curseur, âge)");
+        ui.selectable_value(onglet, Onglet::Esquisses, "Esquisses")
+            .on_hover_text("anneaux de croissance, constellation des séances, atlas éclaté ; export glTF pour Blender");
     }
     if espace == Espace::Simuler {
         ui.separator();
