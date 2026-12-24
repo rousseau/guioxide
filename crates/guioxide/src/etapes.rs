@@ -355,19 +355,21 @@ impl Base {
                     outil: outil_de(chemins, etape),
                     motifs,
                 };
-                let mut qc = v.qc.clone();
-                qc.etapes.insert(cle.to_owned(), evaluation);
-                let ecrit = qc.ecrire(&chemins.qc(), &chemins.racine_guioxide()).and_then(|()| {
+                // Relu avant d'écrire : le fichier a pu changer (ou être réparé) depuis l'affichage.
+                let ecrit = Qc::lire(&chemin).and_then(|mut qc| {
+                    qc.etapes.insert(cle.to_owned(), evaluation);
+                    qc.ecrire(&chemin, &chemins.racine_guioxide())?;
                     guioxide_bids::journaliser(
                         &guioxide_bids::fichier_qc_tsv(&chemins.racine_guioxide()),
                         chemins.seance(),
                         cle,
                         &qc.etapes[cle],
                         None,
-                    )
+                    )?;
+                    Ok(qc)
                 });
                 match ecrit {
-                    Ok(()) => (v.qc, v.erreur, v.modifiee) = (qc, None, true),
+                    Ok(qc) => (v.qc, v.erreur, v.modifiee) = (qc, None, true),
                     Err(e) => v.erreur = Some(e.to_string()),
                 }
             }
