@@ -25,7 +25,7 @@ use guioxide_profil::SeuilsControle;
 use guioxide_view::geometrie3d::{PlanCoupe, Tetraedres};
 use guioxide_view::palettes::{Palette, bornes, colorer_palette, echelle};
 use guioxide_view::theme;
-use guioxide_view::vue3d::{Camera, Legende, Objet3d, Rendu3d, Vue3d, VuePredefinie};
+use guioxide_view::vue3d::{ActionVue, Camera, Legende, Objet3d, Rendu3d, Vue3d, barre_de_vues};
 
 use crate::controle::{Famille, Mesure, constat, mesurer_surface, mesurer_tetras};
 use crate::etapes::{Base, Statut};
@@ -740,25 +740,18 @@ impl Tableau {
             let barre = egui::Rect::from_min_max(zone.min, egui::pos2(zone.right(), zone.top() + 26.0));
             let mut enfant = ui.new_child(egui::UiBuilder::new().max_rect(barre));
             enfant.horizontal(|ui| {
-                for (vue, nom, gauche) in [
-                    (VuePredefinie::Laterale, "Latérale G", true),
-                    (VuePredefinie::Laterale, "Latérale D", false),
-                    (VuePredefinie::Dorsale, "Dorsale", true),
-                ] {
-                    if ui.button(nom).clicked() {
-                        for v in &mut self.vues {
-                            if let Some(c) = &mut v.camera {
-                                c.regarder(vue, gauche);
-                            }
-                        }
+                match barre_de_vues(ui) {
+                    Some(action @ ActionVue::Regarder(vue, gauche)) => {
+                        self.vues.iter_mut().for_each(|v| v.appliquer(action));
                         if let Some(c) = &mut self.camera {
                             c.regarder(vue, gauche);
                         }
                     }
-                }
-                if ui.button("Recadrer").clicked() {
-                    self.vues.iter_mut().for_each(Vue3d::recadrer);
-                    self.camera = None;
+                    Some(action @ ActionVue::Recadrer) => {
+                        self.vues.iter_mut().for_each(|v| v.appliquer(action));
+                        self.camera = None;
+                    }
+                    None => {}
                 }
                 ui.separator();
                 ui.checkbox(&mut self.piale_en_verre, "piale en verre")
@@ -773,7 +766,7 @@ impl Tableau {
                     ui,
                     "tableau_coupe",
                     &mut self.coupe,
-                    &mut self.coupe_position,
+                    Some(&mut self.coupe_position),
                     &mut self.coupe_inverse,
                 );
             });

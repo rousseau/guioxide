@@ -12,10 +12,10 @@ use guioxide_data::{Maillage, SurfQc, TableEtiquettes, lire_controle_surfaces};
 use guioxide_geom::{Orientation, PointMonde, Volume};
 use guioxide_view::coupe::{Couche, Rendu, Surface, TypeVue, VueCoupe};
 use guioxide_view::entaille::faces_entaille;
-use guioxide_view::palettes::{colorer, divergente, sequentielle};
+use guioxide_view::palettes::colorer;
 use guioxide_view::theme;
 use guioxide_view::vue3d::{
-    Entaille, FacesEntaille, Legende, Objet3d, PlanCoupe, Vue3d, VuePredefinie, profondeur_normalisee,
+    Entaille, FacesEntaille, Legende, Objet3d, PlanCoupe, Vue3d, barre_de_vues, profondeur_normalisee,
 };
 
 use crate::etapes::{Base, Statut, icone_statut, message_central, panneau_curseur};
@@ -96,13 +96,10 @@ pub struct Surfaces {
     etiquettes: guioxide_view::coupe::Superposition,
     vues: [VueCoupe; 3],
     vue3d: Vue3d,
-    /// Hémisphère des vues prédéfinies.
-    gauche: bool,
     /// Surfaces piales en verre (contexte translucide autour de la blanche).
     piale_en_verre: bool,
-    /// Plan de coupe 3D : axe (0 sagittal, 1 coronal, 2 axial), position dans la boîte (0 à 1), sens.
+    /// Plan de coupe 3D, qui passe par le curseur : axe (0 sagittal, 1 coronal, 2 axial), sens.
     coupe: Option<usize>,
-    coupe_position: f32,
     coupe_inverse: bool,
     /// Entaille : le huitième entre le curseur et l'œil est retiré, le volume se voit sur les faces ouvertes.
     entaille: bool,
@@ -141,10 +138,8 @@ impl Default for Surfaces {
             etiquettes: Default::default(),
             vues: Orientation::TOUTES.map(|o| VueCoupe::new(TypeVue::Alignee(o))),
             vue3d: Vue3d::default(),
-            gauche: true,
             piale_en_verre: false,
             coupe: None,
-            coupe_position: 0.5,
             coupe_inverse: false,
             entaille: false,
             ombre: false,
@@ -367,9 +362,6 @@ impl Surfaces {
                             }
                         }
                     }
-                    if let Some(((bas, haut), divergent)) = echelle {
-                        barre_de_couleur(ui, bas, haut, divergent);
-                    }
                     ui.add_space(8.0);
                     ui.strong("Relief");
                     ui.checkbox(&mut self.ombre, "ombre des sillons").on_hover_text(
@@ -425,22 +417,8 @@ impl Surfaces {
             let barre = egui::Rect::from_min_max(egui::pos2(zone.left(), haut), egui::pos2(zone.right(), haut + 26.0));
             let mut enfant = ui.new_child(egui::UiBuilder::new().max_rect(barre));
             enfant.horizontal(|ui| {
-                ui.selectable_value(&mut self.gauche, true, "gauche");
-                ui.selectable_value(&mut self.gauche, false, "droite");
-                ui.separator();
-                for (vue, nom) in [
-                    (VuePredefinie::Laterale, "Latérale"),
-                    (VuePredefinie::Mediale, "Médiale"),
-                    (VuePredefinie::Dorsale, "Dorsale"),
-                ] {
-                    if ui.button(nom).clicked()
-                        && let Some(c) = &mut self.vue3d.camera
-                    {
-                        c.regarder(vue, self.gauche);
-                    }
-                }
-                if ui.button("Recadrer").clicked() {
-                    self.vue3d.recadrer();
+                if let Some(action) = barre_de_vues(ui) {
+                    self.vue3d.appliquer(action);
                 }
                 ui.separator();
                 ui.checkbox(&mut self.piale_en_verre, "piale en verre")
@@ -449,17 +427,11 @@ impl Surfaces {
                     "Retire le huitième entre le curseur et l'œil : le volume se voit sur les trois faces ouvertes",
                 );
                 ui.separator();
-                controle_coupe(
-                    ui,
-                    "surfaces_coupe",
-                    &mut self.coupe,
-                    &mut self.coupe_position,
-                    &mut self.coupe_inverse,
-                );
+                controle_coupe(ui, "surfaces_coupe", &mut self.coupe, None, &mut self.coupe_inverse);
             });
             self.vue3d.plan = self
                 .coupe
-                .and_then(|axe| plan_de_coupe(&objets, axe, self.coupe_position, self.coupe_inverse));
+                .map(|axe| plan_au_curseur(axe, curseur.0.map(|c| c as f32), self.coupe_inverse));
             self.vue3d.entaille = self.entaille.then(|| {
                 let centre = curseur.0.map(|c| c as f32);
                 Entaille {
@@ -628,7 +600,15 @@ impl Surfaces {
 
 /// Barre de couleur horizontale avec ses bornes.
 /// Choix du plan de coupe 3D : axe, position dans la boîte, côté gardé.
-pub(crate) fn controle_coupe(ui: &mut Ui, id: &str, coupe: &mut Option<usize>, position: &mut f32, inverse: &mut bool) {
+/// Choix du plan de coupe 3D. Avec `position`, une glissière place le plan dans la boîte des surfaces (0 à 1) ; sans,
+/// le plan passe par le curseur partagé.
+pub(crate) fn controle_coupe(
+    ui: &mut Ui,
+    id: &str,
+    coupe: &mut Option<usize>,
+    position: Option<&mut f32>,
+    inverse: &mut bool,
+) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(match coupe {
             None => "sans coupe",
@@ -643,12 +623,30 @@ pub(crate) fn controle_coupe(ui: &mut Ui, id: &str, coupe: &mut Option<usize>, p
             ui.selectable_value(coupe, Some(2), "coupe axiale");
         });
     if coupe.is_some() {
-        ui.spacing_mut().slider_width = 70.0;
-        ui.add(egui::Slider::new(position, 0.0..=1.0).show_value(false))
-            .on_hover_text("Position du plan dans la boîte des surfaces");
+        match position {
+            Some(position) => {
+                ui.spacing_mut().slider_width = 70.0;
+                ui.add(egui::Slider::new(position, 0.0..=1.0).show_value(false))
+                    .on_hover_text("Position du plan dans la boîte des surfaces");
+            }
+            None => {
+                ui.label(RichText::new("au curseur").small().color(theme::TEXTE_SECONDAIRE))
+                    .on_hover_text(
+                        "Le plan passe par le curseur : cliquer dans une coupe ou sur la surface le déplace",
+                    );
+            }
+        }
         ui.toggle_value(inverse, "↔")
             .on_hover_text("Garder l'autre côté du plan");
     }
+}
+
+/// Plan perpendiculaire à l'axe `axe` qui passe par `curseur` ; garde le côté des coordonnées basses (hautes si
+/// `inverse`).
+pub(crate) fn plan_au_curseur(axe: usize, curseur: [f32; 3], inverse: bool) -> PlanCoupe {
+    let mut normale = [0.0; 3];
+    normale[axe] = if inverse { -1.0 } else { 1.0 };
+    PlanCoupe::par_point(normale, curseur)
 }
 
 /// Opacité des surfaces en verre.
@@ -675,21 +673,22 @@ pub(crate) fn plan_de_coupe(objets: &[Objet3d], axe: usize, position: f32, inver
     Some(PlanCoupe::par_point(normale, point))
 }
 
-fn barre_de_couleur(ui: &mut Ui, bas: f32, haut: f32, divergent: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(240.0), 14.0), egui::Sense::hover());
-    let n = 64;
-    for k in 0..n {
-        let t = (k as f32 + 0.5) / n as f32;
-        let [r, g, b] = if divergent { divergente(t) } else { sequentielle(t) };
-        let x0 = rect.left() + rect.width() * k as f32 / n as f32;
-        let x1 = rect.left() + rect.width() * (k + 1) as f32 / n as f32;
-        let bande = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1 + 0.5, rect.bottom()));
-        ui.painter().rect_filled(bande, 0.0, Color32::from_rgb(r, g, b));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_plan_de_coupe_passe_par_le_curseur() {
+        let curseur = [3.0, -2.0, 7.0];
+        for axe in 0..3 {
+            let plan = plan_au_curseur(axe, curseur, false);
+            let mut avant = curseur;
+            avant[axe] -= 1.0;
+            let mut apres = curseur;
+            apres[axe] += 1.0;
+            assert_ne!(plan.garde(avant), plan.garde(apres), "axe {axe}");
+            // Inversé : l'autre côté est gardé.
+            assert_ne!(plan.garde(avant), plan_au_curseur(axe, curseur, true).garde(avant));
+        }
     }
-    ui.horizontal(|ui| {
-        let f = |v: f32| format!("{v:.2}").replace('.', ",");
-        ui.label(RichText::new(f(bas)).small().monospace());
-        ui.add_space((rect.width() - 80.0).max(0.0));
-        ui.label(RichText::new(f(haut)).small().monospace());
-    });
 }

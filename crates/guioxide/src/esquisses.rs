@@ -20,7 +20,7 @@ use guioxide_geom::{PointMonde, Volume};
 use guioxide_view::geometrie3d::surface_etiquette;
 use guioxide_view::palettes::{Palette, sequentielle};
 use guioxide_view::theme;
-use guioxide_view::vue3d::{Legende, Objet3d, Vue3d, VuePredefinie};
+use guioxide_view::vue3d::{Legende, Objet3d, Vue3d, barre_de_vues};
 
 use crate::etapes::{Base, Statut};
 use crate::tableau::SeanceTableau;
@@ -378,19 +378,8 @@ impl Esquisses {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    for (vue, nom, gauche) in [
-                        (VuePredefinie::Laterale, "Latérale G", true),
-                        (VuePredefinie::Laterale, "Latérale D", false),
-                        (VuePredefinie::Dorsale, "Dorsale", true),
-                    ] {
-                        if ui.button(nom).clicked()
-                            && let Some(c) = &mut self.vue.camera
-                        {
-                            c.regarder(vue, gauche);
-                        }
-                    }
-                    if ui.button("Recadrer").clicked() {
-                        self.vue.recadrer();
+                    if let Some(action) = barre_de_vues(ui) {
+                        self.vue.appliquer(action);
                     }
                 });
                 ui.add_space(8.0);

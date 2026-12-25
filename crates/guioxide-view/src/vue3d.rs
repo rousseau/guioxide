@@ -384,6 +384,15 @@ impl Vue3d {
         self.camera = None;
     }
 
+    /// Applique une demande de la barre de vues.
+    pub fn appliquer(&mut self, action: ActionVue) {
+        match (action, &mut self.camera) {
+            (ActionVue::Regarder(vue, gauche), Some(c)) => c.regarder(vue, gauche),
+            (ActionVue::Regarder(..), None) => {}
+            (ActionVue::Recadrer, _) => self.recadrer(),
+        }
+    }
+
     /// Caméra de cette image : cadrée sur les objets si elle n'existe pas, ou recadrée si l'aspect ou les maillages
     /// visibles ont changé depuis le dernier cadrage automatique et que l'utilisateur ne l'a pas touchée. Le premier
     /// affichage tombe parfois sur une mise en page transitoire (fenêtre pas encore à sa taille), ou avant que tous les
@@ -599,6 +608,46 @@ fn cadrer(objets: &[&Objet3d], aspect: f32) -> Camera {
     };
     camera.regarder(VuePredefinie::Laterale, true);
     camera
+}
+
+/// Ce que demande la barre de vues : un point de vue prédéfini (vue, côté gauche), ou recadrer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ActionVue {
+    Regarder(VuePredefinie, bool),
+    Recadrer,
+}
+
+/// Barre de vues commune aux écrans qui portent une vue 3D : les mêmes boutons, dans le même ordre. La vue médiale d'un
+/// hémisphère est la vue latérale de l'autre côté : « Latérale G » et « Latérale D » couvrent les quatre.
+pub fn barre_de_vues(ui: &mut Ui) -> Option<ActionVue> {
+    let mut action = None;
+    for (vue, nom, gauche, aide) in [
+        (
+            VuePredefinie::Laterale,
+            "Latérale G",
+            true,
+            "Depuis la gauche : face latérale de l'hémisphère gauche, face médiale du droit s'il est seul",
+        ),
+        (
+            VuePredefinie::Laterale,
+            "Latérale D",
+            false,
+            "Depuis la droite : face latérale de l'hémisphère droit, face médiale du gauche s'il est seul",
+        ),
+        (VuePredefinie::Dorsale, "Dorsale", true, "Depuis le dessus"),
+    ] {
+        if ui.button(nom).on_hover_text(aide).clicked() {
+            action = Some(ActionVue::Regarder(vue, gauche));
+        }
+    }
+    if ui
+        .button("Recadrer")
+        .on_hover_text("Cadrer sur ce qui est visible · double-clic ou R sur la vue")
+        .clicked()
+    {
+        action = Some(ActionVue::Recadrer);
+    }
+    action
 }
 
 /// Gestes et touches de la vue 3D (fenêtre « Raccourcis ») : (geste, effet). Les mêmes mots que ceux de la vue en coupe
