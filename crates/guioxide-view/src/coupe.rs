@@ -591,8 +591,8 @@ fn ancrer(plan: Plan, centre: [f64; 3], curseur: [f64; 3]) -> Plan {
 /// Défilement (points) pour passer d'une coupe à la suivante.
 const SEUIL_MOLETTE: f32 = 20.0;
 
-/// Gestes et touches des vues de coupe (bouton « ? ») : (geste, effet).
-const GESTES: [(&str, &str); 10] = [
+/// Gestes et touches des vues de coupe (bouton « ? » de la vue, fenêtre « Raccourcis ») : (geste, effet).
+pub const GESTES: [(&str, &str); 10] = [
     ("clic, glisser", "placer le curseur"),
     ("molette, ↑ ↓", "coupe suivante, précédente"),
     ("pincer, Cmd + molette, + −", "zoom"),

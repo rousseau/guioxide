@@ -98,6 +98,9 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
   la dérivée), chemin des dérivées affichées, calcul en cours et temps restant ; « Journal » ouvre en tiroir, au bas de
   la fenêtre, la sortie de l'outil de chaque étape lancée.
 - **Panneaux latéraux** repliables ; sous ~1100 px de large, ils passent en tiroirs.
+- **Raccourcis** : la touche `?` (ou le bouton « ? » de l'en-tête) ouvre la liste des touches et des gestes :
+  partout, vue en coupe, vue 3D, Cohorte. Les listes des vues sont celles du code (`coupe::GESTES`,
+  `vue3d::GESTES`).
 
 ## 0 · Ouverture
 
@@ -192,7 +195,7 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   couleur ; superposition 2D : contours des maillages, ou segmentation source, ou rien.
 - **Centre** : trois coupes (contours = intersection maillage/plan) + grande vue 3D ;
   caméras prédéfinies (latérale, médiale, dorsale) ; curseur 2D ↔ 3D lié (clic sur un sommet
-  → curseur monde ; déplacement du curseur → marqueur sur la surface) ; piale en verre (la
+  → curseur monde ; déplacement du curseur → marqueur sur la surface) ; double-clic ou R : recadrer ; piale en verre (la
   blanche se voit au travers) ; plan de coupe sagittal, coronal ou axial, position réglable,
   côté gardé inversable (l'intérieur ouvert est assombri) ; entaille (le huitième entre le
   curseur et l'œil est retiré ; les trois faces ouvertes montrent le volume reconstruit avec le

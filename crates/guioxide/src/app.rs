@@ -106,6 +106,8 @@ pub struct Application {
     dialogue_ajout: Option<Dialogue<Vec<PathBuf>>>,
     /// Fenêtre « Fichiers ajoutés » ouverte.
     fenetre_ajouts: bool,
+    /// Fenêtre « Raccourcis » (touche `?`).
+    fenetre_raccourcis: bool,
     /// Essai affiché (son dossier) ; `None` ou un essai d'une autre séance : l'étude.
     essai_affiche: Option<PathBuf>,
     fenetre_essais: FenetreEssais,
@@ -185,6 +187,7 @@ impl Application {
             ajouts_differes: ajouts,
             dialogue_ajout: None,
             fenetre_ajouts: false,
+            fenetre_raccourcis: false,
             essai_affiche: essai.map(|e| e.canonicalize().unwrap_or(e)),
             fenetre_essais: FenetreEssais::default(),
             dernier_libre: None,
@@ -533,7 +536,7 @@ impl Application {
         }
     }
 
-    /// `1`…`9` changent d'onglet (étapes du profil) ; `Ctrl/Cmd + O` ouvre un jeu. Dépôt dans la fenêtre : des piles
+    /// `1`…`9` changent d'onglet (étapes du profil) ; `?` montre les raccourcis ; `Ctrl/Cmd + O` ouvre un jeu. Dépôt dans la fenêtre : des piles
     /// seules sans jeu ouvert vont dans une nouvelle séance ; un jeu BIDS ou un dossier de `medx ulf` est ouvert ;
     /// le reste est ajouté à la séance choisie, ou fait un jeu libre.
     fn raccourcis(&mut self, ctx: &egui::Context) {
@@ -569,6 +572,9 @@ impl Application {
         }
         if ctx.memory(|m| m.focused().is_some()) {
             return; // un champ de saisie a le focus : les chiffres lui reviennent
+        }
+        if ctx.input(|i| i.key_pressed(Key::Questionmark)) {
+            self.fenetre_raccourcis = !self.fenetre_raccourcis;
         }
         if self.onglet == Onglet::Cohorte {
             return; // les chiffres y cochent les motifs
@@ -746,6 +752,13 @@ impl Application {
                     .clicked()
                 {
                     self.onglet = Onglet::Ouverture;
+                }
+                if ui
+                    .button("?")
+                    .on_hover_text("Raccourcis du clavier et gestes des vues · touche ?")
+                    .clicked()
+                {
+                    self.fenetre_raccourcis = !self.fenetre_raccourcis;
                 }
             });
         });
@@ -1233,6 +1246,7 @@ impl eframe::App for Application {
             }
         }
         self.fenetre_des_ajouts(&ctx);
+        crate::raccourcis::fenetre(&ctx, &mut self.fenetre_raccourcis);
         if let Some(Demande::Ouvrir(racine)) = self.import.afficher(&ctx) {
             self.onglet_initial = Some(1);
             self.ouvrir(&ctx, racine, Sortie::Etude);
