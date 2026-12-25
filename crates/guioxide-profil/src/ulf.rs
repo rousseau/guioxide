@@ -55,6 +55,33 @@ pub fn est_sortie_ulf(chemin: &Path) -> bool {
         && (VOLUMES_SR.iter().any(|(_, n)| chemin.join(n).is_file()) || chemin.join(ETAPE1).is_dir())
 }
 
+/// Fichier qui signe un dossier de séance Spinloop importée (`spinloop-data`).
+pub const MANIFESTE_SPINLOOP: &str = "manifest.json";
+
+/// Les acquisitions d'une séance Spinloop importée : les sous-dossiers `acq-NN_<slug>` qui ont un `raw.h5`, triés.
+/// Vide si `chemin` n'a pas de `manifest.json`.
+pub fn acquisitions_spinloop(chemin: &Path) -> Vec<String> {
+    if !chemin.join(MANIFESTE_SPINLOOP).is_file() {
+        return Vec::new();
+    }
+    let mut noms: Vec<String> = std::fs::read_dir(chemin)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join("raw.h5").is_file())
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|n| n.starts_with("acq-"))
+        .collect();
+    noms.sort();
+    noms
+}
+
+/// Vrai si `chemin` est un dossier de séance Spinloop importée (`manifest.json` et au moins un `acq-*/raw.h5`), que
+/// `medx ulf` lit tel quel (il n'en garde que les acquisitions au contrat multiplane-1).
+pub fn est_seance_spinloop(chemin: &Path) -> bool {
+    !acquisitions_spinloop(chemin).is_empty()
+}
+
 /// Ce que `provenance.json` dit de l'exécution (les champs absents restent vides).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Provenance {
@@ -353,6 +380,23 @@ mod tests {
         assert!(!est_sortie_ulf(vide.path()));
         std::fs::write(vide.path().join(PROVENANCE), "{}").unwrap();
         assert!(!est_sortie_ulf(vide.path()), "provenance seule : pas une sortie ULF");
+    }
+
+    #[test]
+    fn reconnait_une_seance_spinloop() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["acq-02_mp1-yz-reg", "acq-01_n-noise-t1w", "autre"] {
+            std::fs::create_dir(d.path().join(n)).unwrap();
+            std::fs::write(d.path().join(n).join("raw.h5"), "").unwrap();
+        }
+        std::fs::create_dir(d.path().join("acq-03_vide")).unwrap();
+        assert!(!est_seance_spinloop(d.path()), "sans manifest.json : pas une séance");
+        std::fs::write(d.path().join(MANIFESTE_SPINLOOP), "{}").unwrap();
+        assert!(est_seance_spinloop(d.path()));
+        assert_eq!(
+            acquisitions_spinloop(d.path()),
+            ["acq-01_n-noise-t1w", "acq-02_mp1-yz-reg"]
+        );
     }
 
     #[test]

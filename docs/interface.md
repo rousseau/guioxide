@@ -151,6 +151,8 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
 - Ce qu'on dépose décide de ce qui se passe :
   - des piles seules, rien d'ouvert : nouvelle séance (comme avant) ;
   - un dossier de `medx ulf`, une racine BIDS, ou un dossier d'un jeu BIDS sans séance choisie : il est ouvert ;
+  - un dossier de séance Spinloop importée (`manifest.json`, `acq-NN_<slug>/raw.h5`) : fenêtre « Séance Spinloop »,
+    qui lance `medx ulf` sur la séance telle quelle et ouvre la sortie dans le profil ULF quand elle est prête ;
   - tout le reste (fichiers de tout type, dossier d'essai) : ajouté à la séance choisie, ou, si rien
     n'est ouvert, un **jeu libre** en mémoire.
 - Un dossier est parcouru sur 4 niveaux ; un dossier de run de gyroxide compte pour un seul run.
