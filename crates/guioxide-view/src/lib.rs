@@ -4,6 +4,7 @@
 //! glyphes, surfaces des étiquettes) et export glTF.
 
 pub mod coupe;
+pub mod entaille;
 pub mod geometrie3d;
 pub mod gltf;
 pub mod palettes;

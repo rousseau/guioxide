@@ -194,9 +194,12 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   caméras prédéfinies (latérale, médiale, dorsale) ; curseur 2D ↔ 3D lié (clic sur un sommet
   → curseur monde ; déplacement du curseur → marqueur sur la surface) ; piale en verre (la
   blanche se voit au travers) ; plan de coupe sagittal, coronal ou axial, position réglable,
-  côté gardé inversable (l'intérieur ouvert est assombri) ; légende du champ dans la vue ;
-  capture d'écran.
+  côté gardé inversable (l'intérieur ouvert est assombri) ; entaille (le huitième entre le
+  curseur et l'œil est retiré ; les trois faces ouvertes montrent le volume reconstruit avec le
+  contraste des coupes, et suivent le curseur) ; légende du champ dans la vue ; capture d'écran.
 - **Droite** : coloration (courbure, profondeur sulcale, épaisseur, uni) + barre de couleur ;
+  relief tiré de `sulc`, quelle que soit la coloration : ombre des sillons et courbes de niveau
+  (8 niveaux entre les 2e et 98e centiles ; `sulc` n'est pas en mm) ;
   contrôle du maillage (sommets, faces, caractéristique d'Euler, auto-intersections, aire,
   indice de gyrification, distance à la segmentation), lu dans `desc-surfqc.tsv`.
 
