@@ -429,6 +429,14 @@ impl Vue3d {
         let camera = self.camera_pour(&visibles, aspect);
         interactions(ui, &reponse, rect, camera, &visibles, entaille.as_ref(), curseur);
         let camera = *camera;
+        // Double-clic ou R, souris sur la vue : recadrer, comme dans une vue en coupe (effet à l'image suivante).
+        let touche_r = reponse.hovered()
+            && ui.ctx().memory(|m| m.focused().is_none())
+            && ui.input(|i| i.key_pressed(egui::Key::R) && i.modifiers.is_none());
+        if reponse.double_clicked() || touche_r {
+            self.recadrer();
+            ui.ctx().request_repaint();
+        }
 
         let ppp = ui.ctx().pixels_per_point();
         let taille = [
@@ -592,6 +600,16 @@ fn cadrer(objets: &[&Objet3d], aspect: f32) -> Camera {
     camera.regarder(VuePredefinie::Laterale, true);
     camera
 }
+
+/// Gestes et touches de la vue 3D (fenêtre « Raccourcis ») : (geste, effet). Les mêmes mots que ceux de la vue en coupe
+/// quand le geste est le même.
+pub const GESTES: [(&str, &str); 5] = [
+    ("glisser", "tourner"),
+    ("Maj + glisser, bouton du milieu", "déplacer l'image"),
+    ("molette, pincer", "zoom"),
+    ("clic", "placer le curseur sur la surface"),
+    ("double-clic, R", "recadrer"),
+];
 
 /// Glisser : rotation ; Maj + glisser ou bouton du milieu : translation ; molette : distance ; clic : curseur.
 fn interactions(
