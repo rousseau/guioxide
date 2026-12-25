@@ -1,0 +1,11 @@
+# Configuration de `cargo audit` (.github/workflows/audit.yml).
+# N'ignorer un avis que si la correction dépend d'un autre dépôt ou si le code visé n'est pas compilé chez
+# nous, et dire pourquoi.
+[advisories]
+ignore = [
+    # quick-xml 0.38.4 (déni de service à la lecture d'un XML) : vient de surfoxide-io, épinglé par révision.
+    # Corrigé dans surfoxide (quick-xml 0.41, rousseau/surfoxide#17) : à retirer à la prochaine montée de la
+    # révision de surfoxide. Un GIfTI malformé peut ralentir ou saturer la lecture, pas davantage.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
