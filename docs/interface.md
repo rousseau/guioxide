@@ -41,9 +41,9 @@ Les numéros d'étape ne changent pas : la touche `4` et `--onglet 4` ouvrent la
 - **Volumes reconstruits** ou **Segmentations** (la segmentation sur le volume de son origine, avec le réglage de
   superposition habituel).
 - Les vues partagent le curseur ; le zoom et le déplacement de la vue survolée sont repris par les autres.
-- **Aveugle** : les noms sont masqués et l'ordre tiré au hasard (graine affichée, « nouveau tirage ») ; les vues
+- **Aveugle** : les noms sont masqués et l'ordre tiré au hasard (graine affichée, « Nouveau tirage ») ; les vues
   s'appellent A, B, C, D.
-- **Notes** de 1 (mauvais) à 4 (très bon) sous chaque vue ; « Enregistrer les notes », actif quand chaque vue est
+- **Notes** de 1 (mauvais) à 4 (très bon) sous chaque vue ; « Enregistrer », actif quand chaque vue est
   notée, les ajoute à `derivatives/guioxide/comparaisons.tsv` ([donnees.md](donnees.md)) et révèle les résultats.
   Rien n'est écrit pour un jeu libre.
 - Une planche de la comparaison s'enregistre avec la capture de la fenêtre (`Ctrl/Cmd + Maj + S`).
@@ -55,11 +55,11 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
 ```
 │ REVOIR  1 Examen  [2 Reconstruction]  3 Surfaces │ ☑ pas encore évaluées  ☐ ordre au hasard          │
 │ ◀ 1 / 40 ▶  sub-012 / ses-01  pas encore évaluée │ validé · V   à revoir · D   rejeté · X            │
-│ ☐ 1 mouvement ☐ 2 repliement … │ [note] │ Opérateur [FR] │ Enregistrer · Entrée                      │
+│ ☐ 1 mouvement ☐ 2 repliement … │ [note] │ Opérateur [FR] │ Enregistrer (Entrée)                      │
 ```
 
 - **File** : les séances dont l'étape est faite, seulement celles pas encore évaluées si la case est cochée, dans
-  l'ordre du tableau ou tirées au hasard (graine affichée, « nouveau tirage » ; la graine est notée dans `qc.tsv`).
+  l'ordre du tableau ou tirées au hasard (graine affichée, « Nouveau tirage » ; la graine est notée dans `qc.tsv`).
   À la première visite, l'étape revue est celle qu'on regardait dans Examiner.
 - **Clavier** (sans champ de saisie actif) : `V` enregistre « validé » et passe à la suivante ; `D` (à revoir) et
   `X` (rejeté) choisissent l'avis, `1`…`9` cochent les motifs du profil, `Entrée` enregistre et passe à la suivante ;
@@ -74,7 +74,7 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ guioxide │Examiner│Comparer│Cohorte│Simuler│ [jeu] / sub-X / ses-Y [AG] │ Sortie │ … │ Ouvrir │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Sessions › 1 Examen ✓masques ○contrôle › 2 Reconstruction ▶SVR 45 % … │ Réglages │ Lancer la suite │
+│ Séances  › 1 Examen ✓masques ○contrôle › 2 Reconstruction ▶SVR 45 % … │ Réglages │ Lancer la suite │
 ├───────────────┬──────────────────────────────────────────┬───────────────────┤
 │ Données de    │ Visualiseur                              │ Qualité /         │
 │ l'étape       │ (barre d'outils + vues)                  │ paramètres /      │
@@ -88,7 +88,7 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
   âge gestationnel, pastille « Sortie : étude / test » (rappel permanent du répertoire de sortie ; clic → écran
   d'ouverture), bouton « Ouvrir un jeu BIDS ».
 - **Barre d'étapes** (à la place des onglets et des anciennes fenêtres « Calculs » et « Suivi », voir
-  [conception-visualiseur.md](conception-visualiseur.md)) : « Sessions », puis une étape par écran, avec l'état déduit
+  [conception-visualiseur.md](conception-visualiseur.md)) : « Séances », puis une étape par écran, avec l'état déduit
   du contrat et les pastilles de ses calculs (✓ fait, ○ à faire, ▶ avancement et temps restant, ✗ échec). Un clic sur
   une pastille ouvre son menu : lancer ce calcul, lancer jusqu'ici (ce qui manque avant), voir le journal. À droite,
   « Réglages » (résolution, mouvement, piles utilisées, hémisphère, pas) et « Lancer la suite » (tout ce qui manque,
@@ -98,6 +98,9 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
   la dérivée), chemin des dérivées affichées, calcul en cours et temps restant ; « Journal » ouvre en tiroir, au bas de
   la fenêtre, la sortie de l'outil de chaque étape lancée.
 - **Panneaux latéraux** repliables ; sous ~1100 px de large, ils passent en tiroirs.
+- **Raccourcis** : la touche `?` (ou le bouton « ? » de l'en-tête) ouvre la liste des touches et des gestes :
+  partout, vue en coupe, vue 3D, Cohorte. Les listes des vues sont celles du code (`coupe::GESTES`,
+  `vue3d::GESTES`).
 
 ## 0 · Ouverture
 
@@ -116,7 +119,7 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
   recherche, sélection d'une ligne.
 - Colonne droite : **répertoire de sortie**, deux choix exclusifs :
   1. *Étude — dérivées BIDS* (proposé par défaut) : `racine/derivatives/<pipeline>/` ;
-  2. *Répertoire libre — tests* : chemin saisi ou parcouru ; options « partir des dérivées
+  2. *Dossier de sortie à part* : chemin saisi ou parcouru ; options « partir des dérivées
      de l'étude » et « garder une arborescence BIDS ».
   Les états du tableau sont recalculés quand on change de sortie.
 - Bouton « Ouvrir sub-X / ses-Y → » : onglet 1.
@@ -192,7 +195,7 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   couleur ; superposition 2D : contours des maillages, ou segmentation source, ou rien.
 - **Centre** : trois coupes (contours = intersection maillage/plan) + grande vue 3D ;
   caméras prédéfinies (latérale, médiale, dorsale) ; curseur 2D ↔ 3D lié (clic sur un sommet
-  → curseur monde ; déplacement du curseur → marqueur sur la surface) ; piale en verre (la
+  → curseur monde ; déplacement du curseur → marqueur sur la surface) ; double-clic ou R : recadrer ; piale en verre (la
   blanche se voit au travers) ; plan de coupe sagittal, coronal ou axial, position réglable,
   côté gardé inversable (l'intérieur ouvert est assombri) ; entaille (le huitième entre le
   curseur et l'œil est retiré ; les trois faces ouvertes montrent le volume reconstruit avec le

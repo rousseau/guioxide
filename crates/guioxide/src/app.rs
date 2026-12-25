@@ -106,6 +106,8 @@ pub struct Application {
     dialogue_ajout: Option<Dialogue<Vec<PathBuf>>>,
     /// Fenêtre « Fichiers ajoutés » ouverte.
     fenetre_ajouts: bool,
+    /// Fenêtre « Raccourcis » (touche `?`).
+    fenetre_raccourcis: bool,
     /// Essai affiché (son dossier) ; `None` ou un essai d'une autre séance : l'étude.
     essai_affiche: Option<PathBuf>,
     fenetre_essais: FenetreEssais,
@@ -185,6 +187,7 @@ impl Application {
             ajouts_differes: ajouts,
             dialogue_ajout: None,
             fenetre_ajouts: false,
+            fenetre_raccourcis: false,
             essai_affiche: essai.map(|e| e.canonicalize().unwrap_or(e)),
             fenetre_essais: FenetreEssais::default(),
             dernier_libre: None,
@@ -533,7 +536,7 @@ impl Application {
         }
     }
 
-    /// `1`…`9` changent d'onglet (étapes du profil) ; `Ctrl/Cmd + O` ouvre un jeu. Dépôt dans la fenêtre : des piles
+    /// `1`…`9` changent d'onglet (étapes du profil) ; `?` montre les raccourcis ; `Ctrl/Cmd + O` ouvre un jeu. Dépôt dans la fenêtre : des piles
     /// seules sans jeu ouvert vont dans une nouvelle séance ; un jeu BIDS ou un dossier de `medx ulf` est ouvert ;
     /// le reste est ajouté à la séance choisie, ou fait un jeu libre.
     fn raccourcis(&mut self, ctx: &egui::Context) {
@@ -569,6 +572,9 @@ impl Application {
         }
         if ctx.memory(|m| m.focused().is_some()) {
             return; // un champ de saisie a le focus : les chiffres lui reviennent
+        }
+        if ctx.input(|i| i.key_pressed(Key::Questionmark)) {
+            self.fenetre_raccourcis = !self.fenetre_raccourcis;
         }
         if self.onglet == Onglet::Cohorte {
             return; // les chiffres y cochent les motifs
@@ -738,14 +744,21 @@ impl Application {
                 }
                 let pastille = match self.sortie {
                     Sortie::Etude => "Sortie : étude",
-                    Sortie::Libre(_) => "Sortie : test",
+                    Sortie::Libre(_) => "Sortie : à part",
                 };
                 if ui
                     .button(pastille)
-                    .on_hover_text("Choisir le répertoire de sortie")
+                    .on_hover_text("Choisir le dossier de sortie")
                     .clicked()
                 {
                     self.onglet = Onglet::Ouverture;
+                }
+                if ui
+                    .button("?")
+                    .on_hover_text("Raccourcis du clavier et gestes des vues · touche ?")
+                    .clicked()
+                {
+                    self.fenetre_raccourcis = !self.fenetre_raccourcis;
                 }
             });
         });
@@ -971,7 +984,7 @@ impl Application {
                     let texte = if self.ulf.is_some() {
                         "Comparer porte sur les séances d'un jeu BIDS"
                     } else {
-                        "Choisir une session sur l'écran d'ouverture"
+                        "Choisir une séance sur l'écran d'ouverture"
                     };
                     ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
                 });
@@ -1078,7 +1091,7 @@ impl Application {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        RichText::new("Choisir une session sur l'écran d'ouverture : cet onglet montre son sujet")
+                        RichText::new("Choisir une séance sur l'écran d'ouverture : cet onglet montre son sujet")
                             .color(theme::TEXTE_SECONDAIRE),
                     );
                 });
@@ -1165,7 +1178,7 @@ impl Application {
             ui.centered_and_justified(|ui| {
                 let texte = match self.selection {
                     Some(_) => format!("Visualiseur · {libelle}"),
-                    None => "Choisir une session sur l'écran d'ouverture".to_owned(),
+                    None => "Choisir une séance sur l'écran d'ouverture".to_owned(),
                 };
                 ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
             });
@@ -1233,6 +1246,7 @@ impl eframe::App for Application {
             }
         }
         self.fenetre_des_ajouts(&ctx);
+        crate::raccourcis::fenetre(&ctx, &mut self.fenetre_raccourcis);
         if let Some(Demande::Ouvrir(racine)) = self.import.afficher(&ctx) {
             self.onglet_initial = Some(1);
             self.ouvrir(&ctx, racine, Sortie::Etude);
@@ -1375,7 +1389,7 @@ impl Application {
             .filter(|(o, i)| *i < o.lignes.len())
         else {
             self.fenetre_ajouts = false;
-            self.message = Some("choisir une session pour lui ajouter des fichiers".to_owned());
+            self.message = Some("choisir une séance pour lui ajouter des fichiers".to_owned());
             return;
         };
         let ligne = &mut ouvert.lignes[i];
@@ -1447,8 +1461,8 @@ fn etapes(
     etats: &[EtatEtape],
     contexte: Option<&Contexte>,
 ) {
-    ui.selectable_value(onglet, Onglet::Ouverture, "Sessions")
-        .on_hover_text("jeu ouvert, choix de la session et de la sortie");
+    ui.selectable_value(onglet, Onglet::Ouverture, "Séances")
+        .on_hover_text("jeu ouvert, choix de la séance et de la sortie");
     for (n, etape) in profil.etapes_de(espace) {
         let Some(etat) = etats.get(usize::from(n) - 1) else {
             continue;

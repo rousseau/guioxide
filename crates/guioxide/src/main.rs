@@ -42,6 +42,7 @@ mod import;
 mod neuro;
 mod ouverture;
 mod pdf;
+mod raccourcis;
 mod reconstruction;
 mod simulation;
 mod surfaces;

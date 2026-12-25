@@ -173,7 +173,7 @@ impl Comparer {
                         .small()
                         .color(theme::TEXTE_SECONDAIRE),
                 );
-                if ui.small_button("nouveau tirage").clicked() {
+                if ui.small_button("Nouveau tirage").clicked() {
                     self.graine = graine_du_moment();
                 }
             });
@@ -209,8 +209,10 @@ impl Comparer {
             .collect();
         let toutes = !affiches.is_empty() && notes.len() == affiches.len();
         if ui
-            .add_enabled(toutes, egui::Button::new("Enregistrer les notes"))
-            .on_hover_text("ajoutées à derivatives/guioxide/comparaisons.tsv ; les résultats sont alors révélés")
+            .add_enabled(toutes, egui::Button::new("Enregistrer"))
+            .on_hover_text(
+                "écrit les notes dans derivatives/guioxide/comparaisons.tsv ; les résultats sont alors révélés",
+            )
             .on_disabled_hover_text("noter chaque résultat affiché")
             .clicked()
         {

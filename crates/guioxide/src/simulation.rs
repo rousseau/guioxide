@@ -294,7 +294,7 @@ impl Simulation {
                     _ => {
                         ui.painter().rect_filled(case, 0.0, theme::FOND);
                         let texte = match statut {
-                            None => "pas de session ultérieure avec une surface piale",
+                            None => "pas de séance ultérieure avec une surface piale",
                             Some(Statut::EnCours) => "lecture…",
                             Some(Statut::Erreur(_)) => "surface illisible",
                             _ if rendu.is_none() => "rendu 3D indisponible",

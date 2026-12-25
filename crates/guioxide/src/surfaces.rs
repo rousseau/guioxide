@@ -518,9 +518,9 @@ impl Surfaces {
                 ui.selectable_value(&mut self.gauche, false, "droite");
                 ui.separator();
                 for (vue, nom) in [
-                    (VuePredefinie::Laterale, "latérale"),
-                    (VuePredefinie::Mediale, "médiale"),
-                    (VuePredefinie::Dorsale, "dorsale"),
+                    (VuePredefinie::Laterale, "Latérale"),
+                    (VuePredefinie::Mediale, "Médiale"),
+                    (VuePredefinie::Dorsale, "Dorsale"),
                 ] {
                     if ui.button(nom).clicked()
                         && let Some(c) = &mut self.vue3d.camera
@@ -528,7 +528,7 @@ impl Surfaces {
                         c.regarder(vue, self.gauche);
                     }
                 }
-                if ui.button("recadrer").clicked() {
+                if ui.button("Recadrer").clicked() {
                     self.vue3d.recadrer();
                 }
                 ui.separator();
