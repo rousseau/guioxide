@@ -99,7 +99,7 @@ fn mouvement_session(donnees: &DonneesSession) -> Vec<PointMouvement> {
 }
 
 /// Volume (cm³) de chaque étiquette non nulle.
-fn volumes_etiquettes(volume: &Volume) -> BTreeMap<u32, f64> {
+pub(crate) fn volumes_etiquettes(volume: &Volume) -> BTreeMap<u32, f64> {
     let mut comptes = BTreeMap::<u32, usize>::new();
     for v in volume.voxels() {
         let i = v.round();

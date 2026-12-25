@@ -49,12 +49,24 @@ pub enum Onglet {
     Tableau,
     /// Esquisses (anneaux de croissance, constellation, atlas éclaté) du sujet choisi (espace Examiner).
     Esquisses,
+    /// Fiche de la séance choisie : volumes sur les courbes de croissance, qualité (espace Examiner).
+    Fiche,
 }
 
 /// Valeur de `--onglet tableau` (les étapes sont numérotées à partir de 1).
 pub const ONGLET_TABLEAU: u8 = 0;
 /// Valeur de `--onglet esquisses`.
 pub const ONGLET_ESQUISSES: u8 = 255;
+/// Valeur de `--onglet fiche`.
+pub const ONGLET_FICHE: u8 = 254;
+
+/// Écrans qui montrent toutes les séances du sujet choisi.
+#[derive(Clone, Copy)]
+enum EcranSujet {
+    Tableau,
+    Esquisses,
+    Fiche,
+}
 
 pub struct Application {
     /// Dernier onglet d'Examiner, pour y revenir depuis un autre espace.
@@ -245,6 +257,7 @@ impl Application {
         self.onglet = match numero {
             Some(ONGLET_TABLEAU) => Onglet::Tableau,
             Some(ONGLET_ESQUISSES) => Onglet::Esquisses,
+            Some(ONGLET_FICHE) => Onglet::Fiche,
             n => n
                 .and_then(|n| ouvert.profil.etape(n))
                 .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue)),
@@ -435,6 +448,7 @@ impl Application {
                     self.onglet = match self.onglet_initial.take() {
                         Some(ONGLET_TABLEAU) => Onglet::Tableau,
                         Some(ONGLET_ESQUISSES) => Onglet::Esquisses,
+                        Some(ONGLET_FICHE) => Onglet::Fiche,
                         n => n
                             .and_then(|n| ouvert.profil.etape(n))
                             .map_or(Onglet::Ouverture, |e| Onglet::Vue(e.vue)),
@@ -587,7 +601,7 @@ impl Application {
             Onglet::Comparer => Espace::Comparer,
             Onglet::Cohorte => Espace::Cohorte,
             Onglet::Benchmark => Espace::Simuler,
-            Onglet::Tableau | Onglet::Esquisses => Espace::Examiner,
+            Onglet::Tableau | Onglet::Esquisses | Onglet::Fiche => Espace::Examiner,
         }
     }
 
@@ -806,7 +820,8 @@ impl Application {
                 | Onglet::Cohorte
                 | Onglet::Benchmark
                 | Onglet::Tableau
-                | Onglet::Esquisses => {
+                | Onglet::Esquisses
+                | Onglet::Fiche => {
                     concat!("guioxide ", env!("CARGO_PKG_VERSION"))
                 }
                 Onglet::Vue(vue) => self
@@ -1052,18 +1067,8 @@ impl Application {
         Ok(format!("{libelle} : {}{motifs}", evaluation.avis.libelle()))
     }
 
-    /// Tableau sur les séances du sujet choisi, triées par âge (sans âge : à la fin, dans l'ordre du jeu).
-    fn ecran_tableau(&mut self, ui: &mut Ui) {
-        self.ecran_sujet(ui, false);
-    }
-
-    /// Esquisses sur les mêmes séances que le tableau.
-    fn ecran_esquisses(&mut self, ui: &mut Ui) {
-        self.ecran_sujet(ui, true);
-    }
-
-    /// Séances du sujet choisi, triées par âge, montrées dans le tableau ou dans les esquisses.
-    fn ecran_sujet(&mut self, ui: &mut Ui, esquisses: bool) {
+    /// Écran sur les séances du sujet choisi, triées par âge (sans âge : à la fin, dans l'ordre du jeu).
+    fn ecran_sujet(&mut self, ui: &mut Ui, ecran: EcranSujet) {
         let Some((ouvert, ligne, i)) = self
             .ouvert
             .as_ref()
@@ -1073,7 +1078,7 @@ impl Application {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        RichText::new("Choisir une session sur l'écran d'ouverture : le tableau montre son sujet")
+                        RichText::new("Choisir une session sur l'écran d'ouverture : cet onglet montre son sujet")
                             .color(theme::TEXTE_SECONDAIRE),
                     );
                 });
@@ -1106,18 +1111,29 @@ impl Application {
         let seances: Vec<_> = seances.into_iter().map(|(_, s)| s).collect();
         let derivees = self.sortie.derivees(&ouvert.jeu);
         self.visualisation.suivre(&derivees, i);
-        if esquisses {
-            self.visualisation
-                .esquisses(ui, &seances, self.rendu.as_ref(), &mut self.curseur);
-            return;
+        match ecran {
+            EcranSujet::Tableau => self.visualisation.tableau(
+                ui,
+                &seances,
+                &self.profil.controle,
+                self.rendu.as_ref(),
+                &mut self.curseur,
+            ),
+            EcranSujet::Esquisses => {
+                self.visualisation
+                    .esquisses(ui, &seances, self.rendu.as_ref(), &mut self.curseur);
+            }
+            EcranSujet::Fiche => {
+                let prefixe = ouvert.chemins(ligne, &self.sortie).prefixe().to_owned();
+                let choisie = seances.iter().position(|s| s.chemins.prefixe() == prefixe).unwrap_or(0);
+                let gestationnel = self
+                    .profil
+                    .age
+                    .as_ref()
+                    .is_some_and(|a| a.colonne == guioxide_bids::COLONNE_AGE);
+                self.visualisation.fiche(ui, &seances, choisie, gestationnel);
+            }
         }
-        self.visualisation.tableau(
-            ui,
-            &seances,
-            &self.profil.controle,
-            self.rendu.as_ref(),
-            &mut self.curseur,
-        );
     }
 
     /// Gabarit des onglets d'étape : données de l'étape à gauche, visualiseur au centre, qualité à droite.
@@ -1189,8 +1205,9 @@ impl eframe::App for Application {
             Onglet::Vue(vue) => self.ecran_etape(ui, vue),
             Onglet::Comparer => self.ecran_comparer(ui),
             Onglet::Cohorte => self.ecran_cohorte(ui),
-            Onglet::Tableau => self.ecran_tableau(ui),
-            Onglet::Esquisses => self.ecran_esquisses(ui),
+            Onglet::Tableau => self.ecran_sujet(ui, EcranSujet::Tableau),
+            Onglet::Esquisses => self.ecran_sujet(ui, EcranSujet::Esquisses),
+            Onglet::Fiche => self.ecran_sujet(ui, EcranSujet::Fiche),
             Onglet::Benchmark => {
                 if let Some(action) = self.benchmark.ui(ui) {
                     self.action_benchmark(&ctx, action);
@@ -1476,11 +1493,30 @@ fn etapes(
             .etapes_de(espace)
             .any(|(_, e)| e.vue.etape_bids() == Some(Etape::Surfaces))
     {
+        // Petits boutons serrés : les trois tiennent dans une fenêtre de 1 400 pixels.
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().button_padding.x = 4.0;
         ui.separator();
-        ui.selectable_value(onglet, Onglet::Tableau, "Tableau")
-            .on_hover_text("vues 3D liées des surfaces du sujet, une séance par vue (caméra, coupe, curseur, âge)");
-        ui.selectable_value(onglet, Onglet::Esquisses, "Esquisses")
-            .on_hover_text("anneaux de croissance, constellation des séances, atlas éclaté ; export glTF pour Blender");
+        for (vue, nom, aide) in [
+            (
+                Onglet::Tableau,
+                "Tableau",
+                "vues 3D liées des surfaces du sujet, une séance par vue (caméra, coupe, curseur, âge)",
+            ),
+            (
+                Onglet::Esquisses,
+                "Esquisses",
+                "anneaux de croissance, constellation des séances, atlas éclaté ; export glTF pour Blender",
+            ),
+            (
+                Onglet::Fiche,
+                "Fiche",
+                "volumes de la séance sur des courbes de croissance, qualité ; export PDF et TSV",
+            ),
+        ] {
+            ui.selectable_value(onglet, vue, RichText::new(nom).small())
+                .on_hover_text(aide);
+        }
     }
     if espace == Espace::Simuler {
         ui.separator();

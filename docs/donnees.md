@@ -285,6 +285,33 @@ date	seance	etape	etat	motifs	note	operateur	outil	graine
 Le `desc-qc.json` garde le dernier avis ; le journal garde tous les avis, dans l'ordre.
 Un `desc-qc.json` ou un `desc-ajouts.json` illisible n'est jamais remplacé : l'enregistrement échoue avec un message.
 
+### Fiche par séance
+
+« exporter en PDF » et « en TSV » de l'onglet Fiche écrivent dans `derivatives/guioxide/sub-X/ses-Y/anat/` :
+
+| Fichier | Contenu |
+|---|---|
+| `sub-X_ses-Y_desc-fiche_report.pdf` | la fiche sur une page A4 |
+| `sub-X_ses-Y_desc-fiche_volumes.tsv` | une ligne par structure : `structure`, `abbreviations` (étiquettes additionnées), `ga_weeks`, `volume_cm3`, `z`, `centile`, `reference` (source des courbes) ; `n/a` pour ce qui n'est pas mesuré |
+
+**Courbes de croissance.** Fichier TSV lu dans `$GUIOXIDE_COURBES`, sinon `courbes-bounti.tsv` dans le dossier de
+données de guioxide (`~/.local/share/guioxide/` sous Linux, `~/Library/Application Support/guioxide/` sous macOS). Une
+ligne par structure, les six premières ont un graphique :
+
+| Colonne | Sens |
+|---|---|
+| `structure` | nom affiché |
+| `abreviations` | étiquettes additionnées (colonne `abbreviation` de `dseg.tsv`), séparées par des virgules |
+| `a`, `b`, `c` | volume moyen en cm³ : `a·âge² + b·âge + c`, âge en SA |
+| `sd_a`, `sd_b`, `sd_c` | écart-type, même forme |
+| `age_min`, `age_max` | âges couverts ; aucun centile en dehors |
+| `source` | référence, écrite sur la fiche |
+
+`scripts/courbes/bounti.py` écrit celles de BOUNTI à 19 étiquettes (la segmentation de `medx bounti`) : 390 fœtus
+témoins de 21 à 38 SA, [Uus et al. 2023](https://doi.org/10.1101/2023.04.18.537347), prépublication. Les coefficients
+viennent d'un script de l'équipe SVRTK sous GPL v3 ; ils sont téléchargés sur la machine de l'utilisateur et ne sont pas
+dans ce dépôt (MIT). Le centile suppose des volumes de loi normale à chaque âge.
+
 ### Fichiers ajoutés à la main
 
 `desc-ajouts.json` liste les fichiers que l'opérateur a ajoutés à la séance pour tester un algorithme

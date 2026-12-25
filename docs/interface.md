@@ -266,6 +266,27 @@ opaque ou verre) dans `derivatives/guioxide/sub-X/ses-Y/anat/sub-X_ses-Y_desc-<e
 `guioxide <jeu> --session <texte> --onglet esquisses` ouvre l'onglet directement. Les coupes SVR qui se rangent
 attendent les transformations de coupes de medoxide.
 
+## Fiche (Examiner)
+
+L'onglet **Fiche** résume la séance choisie sur une page :
+
+- **volumes selon l'âge** : cortex, substance blanche, noyaux gris profonds, cervelet et vermis, ventricule latéral
+  gauche, LCS externe, chacun sur sa courbe de croissance (bande du 5e au 95e centile, médiane) ; point plein : cette
+  séance (vert dans la bande, rouge dehors) ; points creux : les autres séances du sujet ;
+- **toutes les structures** : volume (cm³), place dans la bande, centile, z ;
+- **qualité** : coupes exclues de la reconstruction, contrôle des surfaces, avis de l'opérateur, lus dans les fichiers
+  des outils ; trois coupes de la segmentation sur le volume reconstruit.
+
+Règles : ce qui n'est pas dans la séance s'écrit « non mesuré », jamais une valeur par défaut. Le centile n'est donné
+que si les étiquettes sont exactement celles des courbes, si l'âge est un âge gestationnel et s'il est dans
+l'intervalle des courbes (21 à 38 SA) ; sinon la fiche garde les volumes et dit ce qui manque. Le centile dépend de la
+segmentation : pour un même âge, le volume cortical médian varie de plus de 40 % d'un protocole publié à l'autre.
+Recherche seulement, pas d'usage clinique.
+
+Les courbes s'installent une fois, avec `python3 scripts/courbes/bounti.py` (voir « Courbes de croissance » dans
+[donnees.md](donnees.md)). « exporter en PDF » écrit une page A4, « en TSV » le tableau, à côté des autres fichiers de
+guioxide. `guioxide <jeu> --session <texte> --onglet fiche` ouvre l'onglet directement.
+
 ## 4 · Simulation
 
 - **Gauche** : runs de la session (`run-<label>`) avec état (`status.json`) ; paramètres du run

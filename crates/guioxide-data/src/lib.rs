@@ -10,6 +10,7 @@
 //! - benchmark de gyroxide (`rapport.tsv`, `provenance.json` de chaque jeu) ;
 //! - maillages tétraédriques `.vtu` (champs par nœud et par tétraèdre) et champs de vecteurs NIfTI (déplacements) ;
 //! - tableaux TSV génériques pour l'indexation BIDS (`participants.tsv`, `sessions.tsv`) ;
+//! - courbes de croissance de référence ([`Courbes`]), pour situer les volumes de la fiche par séance ;
 //! - [`qualite`] : indicateurs légers de contrôle qualité des maillages (angles, Euler, distances, jacobiens), la
 //!   seule exception au principe : calculés à la volée pour le tableau de contrôle qualité, jamais écrits ;
 //! - [`Chargeur`] : lecture sur des fils d'arrière-plan, avec un cache évincé par taille.
@@ -18,6 +19,7 @@
 
 mod benchmark;
 mod chargeur;
+mod croissance;
 mod etiquettes;
 mod gifti;
 pub mod qualite;
@@ -33,6 +35,7 @@ use guioxide_geom::{Affine, Volume};
 
 pub use benchmark::{JeuBenchmark, LigneBenchmark, Mesure, Sens, est_benchmark, lire_benchmark, lire_jeu_benchmark};
 pub use chargeur::{Chargeur, Etat};
+pub use croissance::{Courbe, Courbes, Position, Z95};
 pub use etiquettes::{Etiquette, TableEtiquettes, couleur_par_defaut};
 pub use gifti::{Maillage, SurfQc, lire_champ, lire_controle_surfaces, lire_surface, lire_vecteurs};
 pub use simulation::{SequenceRow, State, Status, lire_etat_run, lire_sequence, lister_runs};
