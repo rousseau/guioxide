@@ -409,6 +409,7 @@ pub struct Visualisation {
     /// Tableau de vues liées : gardé d'une séance à l'autre du sujet.
     tableau: crate::tableau::Tableau,
     esquisses: crate::esquisses::Esquisses,
+    fiche: crate::fiche::Fiche,
     /// Le prochain changement de session vient de [`Visualisation::rafraichir`] : garder le curseur.
     garder_curseur: bool,
 }
@@ -442,6 +443,7 @@ impl Visualisation {
             comparer: crate::comparer::Comparer::default(),
             tableau: crate::tableau::Tableau::default(),
             esquisses: crate::esquisses::Esquisses::default(),
+            fiche: crate::fiche::Fiche::default(),
             garder_curseur: false,
         }
     }
@@ -459,6 +461,7 @@ impl Visualisation {
             self.surfaces = Surfaces::default();
             self.simulation = Simulation::default();
             self.ulf = EcranUlf::default();
+            self.fiche = crate::fiche::Fiche::default();
         }
     }
 
@@ -553,6 +556,17 @@ impl Visualisation {
         curseur: &mut PointMonde,
     ) {
         self.esquisses.ui(ui, &mut self.base, seances, rendu, curseur);
+    }
+
+    /// Fiche de la séance `choisie` de `seances`.
+    pub fn fiche(
+        &mut self,
+        ui: &mut Ui,
+        seances: &[crate::tableau::SeanceTableau],
+        choisie: usize,
+        gestationnel: bool,
+    ) {
+        self.fiche.ui(ui, &mut self.base, seances, choisie, gestationnel);
     }
 
     pub fn surfaces(

@@ -1,7 +1,7 @@
 //! guioxide : interface graphique de la suite oxide pour l'IRM fœtale.
 //!
 //! ```text
-//! guioxide [chemin du jeu BIDS ou dossier de medx ulf] [--profil <id|fichier.toml>] [--onglet 1-9|tableau|esquisses]
+//! guioxide [chemin du jeu BIDS ou dossier de medx ulf] [--profil <id|fichier.toml>] [--onglet 1-9|tableau|esquisses|fiche]
 //!          [--session <texte>] [--capture <fichier.png>]
 //! guioxide <pile.nii.gz>…
 //! guioxide <fichier ou dossier>…   [--ajouter <chemin>]…
@@ -37,9 +37,11 @@ mod esquisses;
 mod essais;
 mod etapes;
 mod examen;
+mod fiche;
 mod import;
 mod neuro;
 mod ouverture;
+mod pdf;
 mod reconstruction;
 mod simulation;
 mod surfaces;
@@ -51,7 +53,7 @@ use std::path::PathBuf;
 use guioxide_profil::Profil;
 
 const USAGE: &str =
-    "usage : guioxide [chemin] [--profil <id|fichier.toml>] [--onglet 1-9|tableau|esquisses] [--session <texte>] \
+    "usage : guioxide [chemin] [--profil <id|fichier.toml>] [--onglet 1-9|tableau|esquisses|fiche] [--session <texte>] \
                      [--capture <fichier.png>]
         guioxide <pile.nii.gz>…   (nouvelle séance à partir de ces piles)
         guioxide <dossier de gyroxide bench>   (onglet Benchmark)
@@ -70,11 +72,12 @@ fn options() -> Result<app::Options, String> {
                 let n: u8 = match v.to_str() {
                     Some("tableau") => app::ONGLET_TABLEAU,
                     Some("esquisses") => app::ONGLET_ESQUISSES,
+                    Some("fiche") => app::ONGLET_FICHE,
                     t => t
                         .and_then(|t| t.parse().ok())
                         .filter(|n| (1..=guioxide_profil::ETAPES_MAX as u8).contains(n))
                         .ok_or(format!(
-                            "--onglet : numéro d'étape, 1 à 9, « tableau » ou « esquisses »\n{USAGE}"
+                            "--onglet : numéro d'étape, 1 à 9, « tableau », « esquisses » ou « fiche »\n{USAGE}"
                         ))?,
                 };
                 options.onglet = Some(n);
