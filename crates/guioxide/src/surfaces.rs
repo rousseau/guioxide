@@ -1,5 +1,6 @@
-//! Onglet 3 · Surfaces : maillages de surfoxide, contours dans trois coupes, vue 3D colorée par un champ par sommet,
-//! contrôle des maillages.
+//! Onglet 3 · Surfaces : maillages de surfoxide, contours dans trois coupes, vue 3D colorée par un champ par sommet
+//! (relief de la profondeur sulcale en ombre et en courbes de niveau, entaille qui montre le volume), contrôle des
+//! maillages.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,11 +9,14 @@ use egui::{Color32, RichText, Ui, Vec2};
 use egui_wgpu::RenderState;
 use guioxide_bids::{CheminsSession, Etape};
 use guioxide_data::{Maillage, SurfQc, TableEtiquettes, lire_controle_surfaces};
-use guioxide_geom::{Orientation, PointMonde};
+use guioxide_geom::{Orientation, PointMonde, Volume};
 use guioxide_view::coupe::{Couche, Rendu, Surface, TypeVue, VueCoupe};
+use guioxide_view::entaille::faces_entaille;
 use guioxide_view::palettes::{colorer, divergente, sequentielle};
 use guioxide_view::theme;
-use guioxide_view::vue3d::{Legende, Objet3d, PlanCoupe, Vue3d, VuePredefinie};
+use guioxide_view::vue3d::{
+    Entaille, FacesEntaille, Legende, Objet3d, PlanCoupe, Vue3d, VuePredefinie, profondeur_normalisee,
+};
 
 use crate::etapes::{Base, Statut, icone_statut, message_central, panneau_curseur};
 
@@ -60,6 +64,18 @@ impl Coloration {
     }
 }
 
+/// Champ de la profondeur sulcale, qui porte le relief (ombre et courbes de niveau).
+const CHAMP_RELIEF: &str = "sulc";
+/// Assombrissement du fond des sillons quand l'ombre est cochée.
+const OMBRE: f32 = 0.55;
+/// Nombre de courbes de niveau entre la crête et le fond.
+const NIVEAUX: f32 = 8.0;
+/// Marge de la boîte des faces de l'entaille autour des maillages (mm).
+const MARGE_ENTAILLE: f32 = 1.0;
+
+/// Ce dont dépendent les images de l'entaille : volume, centre, boîte, fenêtre de contraste.
+type CleFaces = (usize, [u32; 3], [u32; 6], Option<(u32, u32)>);
+
 /// Couleurs par sommet d'un maillage pour un champ, et bornes de la palette.
 type Coloree = (Arc<Vec<[u8; 3]>>, (f32, f32));
 
@@ -88,10 +104,19 @@ pub struct Surfaces {
     coupe: Option<usize>,
     coupe_position: f32,
     coupe_inverse: bool,
+    /// Entaille : le huitième entre le curseur et l'œil est retiré, le volume se voit sur les faces ouvertes.
+    entaille: bool,
+    /// Relief de la profondeur sulcale : sillons assombris, courbes de niveau.
+    ombre: bool,
+    niveaux: bool,
     fenetre: Option<(f32, f32)>,
     /// Couleurs par sommet, par (maillage, champ) : recalculées seulement quand l'un change.
     couleurs: BTreeMap<(usize, usize), Coloree>,
     unies: BTreeMap<[u8; 3], Arc<Vec<[u8; 3]>>>,
+    /// Relief par sommet, par (maillage, champ de profondeur).
+    reliefs: BTreeMap<(usize, usize), Arc<Vec<u8>>>,
+    /// Images de l'entaille, refaites seulement quand leur clé change.
+    faces: Option<(CleFaces, Arc<FacesEntaille>)>,
     controle: Option<Result<Vec<SurfQc>, String>>,
 }
 
@@ -121,9 +146,14 @@ impl Default for Surfaces {
             coupe: None,
             coupe_position: 0.5,
             coupe_inverse: false,
+            entaille: false,
+            ombre: false,
+            niveaux: false,
             fenetre: None,
             couleurs: BTreeMap::new(),
             unies: BTreeMap::new(),
+            reliefs: BTreeMap::new(),
+            faces: None,
             controle: None,
         }
     }
@@ -161,6 +191,15 @@ impl Surfaces {
                 .map(|h| (*h, base.champ(&chemins.champ(nom, *h))))
                 .collect(),
             None => BTreeMap::new(),
+        };
+        let avec_relief = self.ombre || self.niveaux;
+        let profondeurs: BTreeMap<Option<&str>, Statut<Vec<f32>>> = if avec_relief {
+            HEMISPHERES
+                .iter()
+                .map(|h| (*h, base.champ(&chemins.champ(CHAMP_RELIEF, *h))))
+                .collect()
+        } else {
+            BTreeMap::new()
         };
         let svr = base.statut(&chemins.svr());
         let seg = if self.superposition == Superposition::Segmentation {
@@ -217,8 +256,21 @@ impl Surfaces {
                     .or_insert_with(|| Arc::new(vec![ligne.couleur]))
                     .clone(),
             };
+            let relief = profondeurs
+                .get(&ligne.hemi)
+                .and_then(Statut::pret)
+                .filter(|c| c.len() == m.sommets.len())
+                .map(|c| {
+                    self.reliefs
+                        .entry((id, Arc::as_ptr(c) as usize))
+                        .or_insert_with(|| Arc::new(profondeur_normalisee(c)))
+                        .clone()
+                });
             let objet = Objet3d {
                 visible: ligne.visible,
+                relief,
+                ombre: if self.ombre { OMBRE } else { 0.0 },
+                niveaux: if self.niveaux { NIVEAUX } else { 0.0 },
                 ..Objet3d::new(m.clone(), couleurs)
             };
             objets.push(if self.piale_en_verre && ligne.nom == "pial" {
@@ -319,6 +371,27 @@ impl Surfaces {
                         barre_de_couleur(ui, bas, haut, divergent);
                     }
                     ui.add_space(8.0);
+                    ui.strong("Relief");
+                    ui.checkbox(&mut self.ombre, "ombre des sillons").on_hover_text(
+                        "Assombrit les sillons selon la profondeur sulcale (sulc), quelle que soit la coloration",
+                    );
+                    ui.checkbox(&mut self.niveaux, "courbes de niveau")
+                        .on_hover_text(format!(
+                            "{NIVEAUX:.0} courbes d'égale profondeur sulcale, de la crête au fond (2e au 98e centile)"
+                        ));
+                    if avec_relief {
+                        for (hemi, statut) in &profondeurs {
+                            if !matches!(statut, Statut::Absent) || hemi.is_some() {
+                                ui.horizontal(|ui| {
+                                    icone_statut(ui, statut);
+                                    ui.label(
+                                        RichText::new(format!("{CHAMP_RELIEF} · {}", libelle_hemi(*hemi))).small(),
+                                    );
+                                });
+                            }
+                        }
+                    }
+                    ui.add_space(8.0);
                     ui.strong("Contrôle des maillages");
                     self.controle_ui(ui, &statuts);
                     ui.add_space(8.0);
@@ -372,6 +445,9 @@ impl Surfaces {
                 ui.separator();
                 ui.checkbox(&mut self.piale_en_verre, "piale en verre")
                     .on_hover_text("Surfaces piales translucides : la blanche se voit au travers");
+                ui.checkbox(&mut self.entaille, "entaille").on_hover_text(
+                    "Retire le huitième entre le curseur et l'œil : le volume se voit sur les trois faces ouvertes",
+                );
                 ui.separator();
                 controle_coupe(
                     ui,
@@ -384,6 +460,13 @@ impl Surfaces {
             self.vue3d.plan = self
                 .coupe
                 .and_then(|axe| plan_de_coupe(&objets, axe, self.coupe_position, self.coupe_inverse));
+            self.vue3d.entaille = self.entaille.then(|| {
+                let centre = curseur.0.map(|c| c as f32);
+                Entaille {
+                    centre,
+                    faces: svr.pret().and_then(|v| self.faces_entaille(&v.volume, &objets, centre)),
+                }
+            });
             self.vue3d.legende = echelle.map(|(bornes, divergente)| Legende {
                 titre: self.coloration.libelle().to_string(),
                 bornes,
@@ -411,6 +494,39 @@ impl Surfaces {
         }) = couches.first()
         {
             self.fenetre = *fenetre;
+        }
+    }
+
+    /// Images du volume sur les faces de l'entaille, sur la boîte des maillages opaques visibles ; gardées tant que le
+    /// volume, le centre, la boîte et la fenêtre de contraste ne changent pas.
+    fn faces_entaille(&mut self, volume: &Volume, objets: &[Objet3d], centre: [f32; 3]) -> Option<Arc<FacesEntaille>> {
+        let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for o in objets
+            .iter()
+            .filter(|o| o.visible && o.coupe && !o.maillage.sommets.is_empty())
+        {
+            let (a, b) = o.maillage.boite();
+            for c in 0..3 {
+                min[c] = min[c].min(a[c] - MARGE_ENTAILLE);
+                max[c] = max[c].max(b[c] + MARGE_ENTAILLE);
+            }
+        }
+        if !min.iter().chain(&max).all(|v| v.is_finite()) {
+            return None;
+        }
+        let cle: CleFaces = (
+            std::ptr::from_ref(volume) as usize,
+            centre.map(f32::to_bits),
+            [min[0], min[1], min[2], max[0], max[1], max[2]].map(f32::to_bits),
+            self.fenetre.map(|(n, l)| (n.to_bits(), l.to_bits())),
+        );
+        match &self.faces {
+            Some((c, faces)) if *c == cle => Some(faces.clone()),
+            _ => {
+                let faces = Arc::new(faces_entaille(volume, self.fenetre, centre, min, max));
+                self.faces = Some((cle, faces.clone()));
+                Some(faces)
+            }
         }
     }
 

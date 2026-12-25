@@ -5,6 +5,11 @@
 //! peut être soumis à un plan de coupe. Les objets opaques sont rendus d'abord ; les objets en verre ensuite, du plus
 //! lointain au plus proche, faces arrière puis faces avant. L'intérieur d'un objet ouvert par la coupe est assombri.
 //!
+//! Entaille ([`Entaille`]) : le huitième d'espace tourné vers l'œil, à partir d'un centre, est retiré des objets soumis
+//! à la coupe, et les trois faces ainsi ouvertes montrent le volume (une image par face), là où elles traversent
+//! l'intérieur des maillages fermés. Relief ([`Objet3d::relief`]) : une profondeur par sommet assombrit les sillons et
+//! trace des courbes de niveau.
+//!
 //! Le rendu n'est refait que si la caméra, la taille, le plan ou les objets changent.
 
 use std::sync::Arc;
@@ -22,7 +27,8 @@ use crate::{palettes, theme};
 const CHAMP: f32 = 30.0 * std::f32::consts::PI / 180.0;
 const ECHANTILLONS: u32 = 4;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-const PROFONDEUR: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Profondeur et pochoir : le pochoir sert à borner les faces de l'entaille à l'intérieur des maillages.
+const PROFONDEUR: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 /// Un maillage affiché, avec une couleur par sommet, ou une seule pour tout le maillage.
 #[derive(Clone)]
@@ -32,8 +38,15 @@ pub struct Objet3d {
     pub visible: bool,
     /// 1 : opaque ; en dessous, verre (le contour reste plus visible que le centre).
     pub opacite: f32,
-    /// Soumis au plan de coupe de la vue, s'il y en a un.
+    /// Soumis au plan de coupe et à l'entaille de la vue, s'il y en a.
     pub coupe: bool,
+    /// Profondeur par sommet, de 0 (crête) à 255 (fond de sillon) : voir [`profondeur_normalisee`]. Sans elle, ni ombre
+    /// ni courbes de niveau.
+    pub relief: Option<Arc<Vec<u8>>>,
+    /// Assombrissement des sillons selon le relief : 0 (aucun) à 1 (fond noir).
+    pub ombre: f32,
+    /// Nombre de courbes de niveau tracées entre la crête et le fond ; 0 : aucune.
+    pub niveaux: f32,
 }
 
 impl Objet3d {
@@ -45,6 +58,9 @@ impl Objet3d {
             visible: true,
             opacite: 1.0,
             coupe: true,
+            relief: None,
+            ombre: 0.0,
+            niveaux: 0.0,
         }
     }
 
@@ -59,6 +75,93 @@ impl Objet3d {
 
     fn transparent(&self) -> bool {
         self.opacite < 1.0
+    }
+
+    /// Identité des tampons GPU : maillage, couleurs et relief.
+    fn cle(&self) -> (usize, usize, usize) {
+        (
+            Arc::as_ptr(&self.maillage) as usize,
+            Arc::as_ptr(&self.couleurs) as usize,
+            self.relief.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize),
+        )
+    }
+}
+
+/// Profondeur par sommet ramenée à 0 (crête) – 255 (fond), à partir d'un champ où les crêtes sont positives et les fonds
+/// négatifs (convention de `sulc` dans le contrat de données). Bornes : 2e et 98e centiles, pour que quelques valeurs
+/// extrêmes n'écrasent pas le reste.
+pub fn profondeur_normalisee(champ: &[f32]) -> Vec<u8> {
+    let mut tries: Vec<f32> = champ.iter().copied().filter(|v| v.is_finite()).collect();
+    if tries.is_empty() {
+        return vec![0; champ.len()];
+    }
+    tries.sort_by(f32::total_cmp);
+    let centile = |q: f32| tries[((tries.len() - 1) as f32 * q).round() as usize];
+    let (bas, haut) = (centile(0.02), centile(0.98));
+    let etendue = (haut - bas).max(f32::MIN_POSITIVE);
+    champ
+        .iter()
+        .map(|v| {
+            if v.is_finite() {
+                (((haut - v) / etendue).clamp(0.0, 1.0) * 255.0).round() as u8
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
+/// Image d'une face de l'entaille : RVBA sRGB, rangées de haut en bas au sens de la texture (la rangée 0 est à la
+/// coordonnée la plus basse du second axe de la face).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageFace {
+    pub taille: [u32; 2],
+    pub rvba: Vec<u8>,
+}
+
+/// Les trois images du volume dans les plans de l'entaille, sur la boîte `min`–`max` (monde). L'image de l'axe `a`
+/// (0 sagittal, 1 coronal, 2 axial) est dans le plan perpendiculaire à `a` ; sa largeur suit le premier des deux autres
+/// axes, sa hauteur le second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FacesEntaille {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub images: [ImageFace; 3],
+}
+
+/// Entaille : retire le huitième d'espace qui part de `centre` vers l'œil. Avec `faces`, les trois faces ouvertes
+/// montrent le volume ; sans, on voit l'intérieur assombri des maillages.
+#[derive(Clone, Debug)]
+pub struct Entaille {
+    pub centre: [f32; 3],
+    pub faces: Option<Arc<FacesEntaille>>,
+}
+
+impl Entaille {
+    /// Signes (±1 par axe) du huitième retiré : celui où se trouve l'œil.
+    fn signes(&self, oeil: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|c| if oeil[c] >= self.centre[c] { 1.0 } else { -1.0 })
+    }
+
+    fn retire(&self, oeil: [f32; 3], p: [f32; 3]) -> bool {
+        let s = self.signes(oeil);
+        (0..3).all(|c| (p[c] - self.centre[c]) * s[c] > 0.0)
+    }
+
+    fn cle(&self) -> ([u32; 3], usize) {
+        (
+            self.centre.map(f32::to_bits),
+            self.faces.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize),
+        )
+    }
+}
+
+/// Les deux axes du plan perpendiculaire à `axe`, dans l'ordre (largeur, hauteur) des images de l'entaille.
+pub fn axes_de_face(axe: usize) -> (usize, usize) {
+    match axe {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
     }
 }
 
@@ -156,7 +259,7 @@ const ELEVATION_MAX: f32 = 1.55;
 
 /// Ressources GPU d'un maillage.
 struct MaillageGpu {
-    cle: (usize, usize),
+    cle: (usize, usize, usize),
     sommets: wgpu::Buffer,
     indices: wgpu::Buffer,
     nombre: u32,
@@ -176,6 +279,8 @@ pub struct Rendu3d {
     gpu: Gpu,
     /// Plan de coupe appliqué aux objets qui l'acceptent.
     pub plan: Option<PlanCoupe>,
+    /// Entaille appliquée aux mêmes objets.
+    pub entaille: Option<Entaille>,
 }
 
 impl Rendu3d {
@@ -183,6 +288,7 @@ impl Rendu3d {
         Rendu3d {
             gpu: Gpu::new(device),
             plan: None,
+            entaille: None,
         }
     }
 
@@ -198,8 +304,10 @@ impl Rendu3d {
         let visibles: Vec<&Objet3d> = objets.iter().filter(|o| o.visible).collect();
         self.gpu.preparer_cible(device, taille);
         self.gpu.preparer_maillages(device, &visibles);
+        self.gpu.preparer_faces(device, queue, self.entaille.as_ref());
         let aspect = taille[0] as f32 / taille[1] as f32;
-        self.gpu.rendre(device, queue, camera, self.plan, &visibles, aspect);
+        let coupes = (self.plan, self.entaille.as_ref());
+        self.gpu.rendre(device, queue, camera, coupes, &visibles, aspect);
         &self.gpu.cible.as_ref().unwrap().resolue
     }
 
@@ -223,14 +331,25 @@ struct Gpu {
     capacite: usize,
     maillages: Vec<MaillageGpu>,
     cible: Option<Cible>,
+    /// Entaille : comptage des faces dans le pochoir (intérieur des maillages), puis les trois faces texturées.
+    pochoir: wgpu::RenderPipeline,
+    faces: wgpu::RenderPipeline,
+    disposition_face: wgpu::BindGroupLayout,
+    echantillonneur: wgpu::Sampler,
+    /// Textures des faces en place : les [`FacesEntaille`] dont elles viennent, et un groupe de liaison par axe.
+    textures_faces: Option<(usize, [wgpu::BindGroup; 3])>,
 }
+
+/// Ce qui change le rendu d'un objet : ses tampons, sa visibilité, ses réglages, sa soumission à la coupe.
+type CleObjet = ((usize, usize, usize), bool, [u32; 3], bool);
 
 #[derive(Clone, PartialEq)]
 struct CleRendu {
     camera: Camera,
     taille: [u32; 2],
     plan: Option<PlanCoupe>,
-    objets: Vec<(usize, usize, bool, u32, bool)>,
+    entaille: Option<([u32; 3], usize)>,
+    objets: Vec<CleObjet>,
 }
 
 /// Cadrage automatique : ce sur quoi la caméra a été cadrée, et la caméra obtenue.
@@ -246,6 +365,8 @@ pub struct Vue3d {
     pub camera: Option<Camera>,
     /// Plan de coupe appliqué aux objets qui l'acceptent.
     pub plan: Option<PlanCoupe>,
+    /// Entaille appliquée aux mêmes objets.
+    pub entaille: Option<Entaille>,
     /// Légende du champ affiché, en bas à droite.
     pub legende: Option<Legende>,
     /// Dernier cadrage automatique : aspect de l'image, maillages cadrés et caméra obtenue. Tant que la caméra lui est
@@ -304,8 +425,9 @@ impl Vue3d {
             return reponse;
         }
         let aspect = rect.width() / rect.height().max(1.0);
+        let entaille = self.entaille.clone();
         let camera = self.camera_pour(&visibles, aspect);
-        interactions(ui, &reponse, rect, camera, &visibles, curseur);
+        interactions(ui, &reponse, rect, camera, &visibles, entaille.as_ref(), curseur);
         let camera = *camera;
 
         let ppp = ui.ctx().pixels_per_point();
@@ -319,23 +441,21 @@ impl Vue3d {
             camera,
             taille,
             plan: self.plan,
+            entaille: entaille.as_ref().map(Entaille::cle),
             objets: objets
                 .iter()
                 .map(|o| {
-                    (
-                        Arc::as_ptr(&o.maillage) as usize,
-                        Arc::as_ptr(&o.couleurs) as usize,
-                        o.visible,
-                        o.opacite.to_bits(),
-                        o.coupe,
-                    )
+                    let reglages = [o.opacite, o.ombre, o.niveaux].map(f32::to_bits);
+                    (o.cle(), o.visible, reglages, o.coupe)
                 })
                 .collect(),
         };
         if self.cle.as_ref() != Some(&cle) || gpu.cible.as_ref().is_none_or(|c| c.taille != taille) {
             gpu.preparer_cible(&rs.device, taille);
             gpu.preparer_maillages(&rs.device, &visibles);
-            gpu.rendre(&rs.device, &rs.queue, &camera, self.plan, &visibles, aspect);
+            gpu.preparer_faces(&rs.device, &rs.queue, entaille.as_ref());
+            let coupes = (self.plan, entaille.as_ref());
+            gpu.rendre(&rs.device, &rs.queue, &camera, coupes, &visibles, aspect);
             self.cle = Some(cle);
         }
         // La texture résolue est enregistrée auprès d'egui ; remplacée quand la taille change.
@@ -480,6 +600,7 @@ fn interactions(
     rect: Rect,
     camera: &mut Camera,
     objets: &[&Objet3d],
+    entaille: Option<&Entaille>,
     curseur: &mut PointMonde,
 ) {
     let d = reponse.drag_delta();
@@ -504,14 +625,22 @@ fn interactions(
         let x = (p.x - rect.center().x) / (rect.width() / 2.0);
         let y = -(p.y - rect.center().y) / (rect.height() / 2.0);
         let (origine, direction) = camera.rayon(x, y, rect.width() / rect.height());
-        if let Some(sommet) = premier_sommet_touche(objets, origine, direction) {
+        // Ce que l'entaille a retiré ne se voit pas : le clic le traverse.
+        let retire = |o: &Objet3d, p: [f32; 3]| o.coupe && entaille.is_some_and(|e| e.retire(origine, p));
+        if let Some(sommet) = premier_sommet_touche(objets, origine, direction, retire) {
             curseur.0 = sommet.map(|v| v as f64);
         }
     }
 }
 
-/// Sommet le plus proche du premier point d'impact du rayon sur les maillages (Möller–Trumbore).
-fn premier_sommet_touche(objets: &[&Objet3d], o: [f32; 3], d: [f32; 3]) -> Option<[f32; 3]> {
+/// Sommet le plus proche du premier point d'impact du rayon sur les maillages (Möller–Trumbore). Les impacts pour
+/// lesquels `retire` répond vrai (partie de l'objet ôtée par l'entaille) sont ignorés.
+fn premier_sommet_touche(
+    objets: &[&Objet3d],
+    o: [f32; 3],
+    d: [f32; 3],
+    retire: impl Fn(&Objet3d, [f32; 3]) -> bool,
+) -> Option<[f32; 3]> {
     let mut meilleur: Option<(f32, [f32; 3])> = None;
     for objet in objets {
         let m = &objet.maillage;
@@ -537,6 +666,9 @@ fn premier_sommet_touche(objets: &[&Objet3d], o: [f32; 3], d: [f32; 3]) -> Optio
             let t = scalaire(e2, q) / det;
             if t > 0.0 && meilleur.is_none_or(|(tm, _)| t < tm) {
                 let impact: [f32; 3] = std::array::from_fn(|k| o[k] + t * d[k]);
+                if retire(objet, impact) {
+                    continue;
+                }
                 let proche = [a, b, c]
                     .into_iter()
                     .min_by(|x, y| norme(difference(*x, impact)).total_cmp(&norme(difference(*y, impact))))
@@ -610,7 +742,22 @@ impl Gpu {
             immediate_size: 0,
         });
         let attributs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4];
-        let pipeline = |faces: Option<wgpu::Face>, verre: bool| {
+        // Pochoir de l'entaille : chaque face arrière ajoute 1, chaque face avant retire 1, sans test de profondeur.
+        // Le long d'un rayon parti de l'œil (qui est dans la partie retirée), le compte n'est pas nul si le rayon
+        // rejoint les plans de l'entaille à l'intérieur d'un maillage fermé.
+        let compter = |operation| wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::Always,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op: operation,
+        };
+        let comptage = wgpu::StencilState {
+            front: compter(wgpu::StencilOperation::DecrementWrap),
+            back: compter(wgpu::StencilOperation::IncrementWrap),
+            read_mask: 0xff,
+            write_mask: 0xff,
+        };
+        let pipeline = |faces: Option<wgpu::Face>, verre: bool, pochoir: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("vue3d"),
                 layout: Some(&layout),
@@ -630,9 +777,13 @@ impl Gpu {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: PROFONDEUR,
-                    depth_write_enabled: Some(!verre),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: Default::default(),
+                    depth_write_enabled: Some(!verre && !pochoir),
+                    depth_compare: Some(if pochoir {
+                        wgpu::CompareFunction::Always
+                    } else {
+                        wgpu::CompareFunction::Less
+                    }),
+                    stencil: if pochoir { comptage.clone() } else { Default::default() },
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
@@ -646,18 +797,110 @@ impl Gpu {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: FORMAT,
                         blend: verre.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask: if pochoir {
+                            wgpu::ColorWrites::empty()
+                        } else {
+                            wgpu::ColorWrites::ALL
+                        },
                     })],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let opaque = pipeline(None, false);
+        let opaque = pipeline(None, false, false);
         let verre = [
-            pipeline(Some(wgpu::Face::Front), true),
-            pipeline(Some(wgpu::Face::Back), true),
+            pipeline(Some(wgpu::Face::Front), true, false),
+            pipeline(Some(wgpu::Face::Back), true, false),
         ];
+        let pochoir = pipeline(None, false, true);
+
+        // Faces de l'entaille : rectangles texturés, dessinés là où le pochoir n'est pas nul.
+        let module_face = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vue3d face"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_FACE.into()),
+        });
+        let disposition_face = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vue3d face"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout_face = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vue3d face"),
+            bind_group_layouts: &[Some(&disposition), Some(&disposition_face)],
+            immediate_size: 0,
+        });
+        let dans_un_maillage = wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::NotEqual,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op: wgpu::StencilOperation::Keep,
+        };
+        let faces = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vue3d face"),
+            layout: Some(&layout_face),
+            vertex: wgpu::VertexState {
+                module: &module_face,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: TAILLE_SOMMET_FACE as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2],
+                })],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: PROFONDEUR,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState {
+                    front: dans_un_maillage,
+                    back: dans_un_maillage,
+                    read_mask: 0xff,
+                    write_mask: 0,
+                },
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: ECHANTILLONS,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module_face,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let echantillonneur = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("vue3d face"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let (par_objet, groupe_objet) = Gpu::blocs_objets(device, &disposition_objet, 8);
         Gpu {
             opaque,
@@ -670,7 +913,62 @@ impl Gpu {
             capacite: 8,
             maillages: Vec::new(),
             cible: None,
+            pochoir,
+            faces,
+            disposition_face,
+            echantillonneur,
+            textures_faces: None,
         }
+    }
+
+    /// Met les images des faces de l'entaille dans des textures ; rien à faire si ce sont les mêmes qu'au rendu
+    /// précédent.
+    fn preparer_faces(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, entaille: Option<&Entaille>) {
+        let Some(faces) = entaille.and_then(|e| e.faces.as_ref()) else {
+            self.textures_faces = None;
+            return;
+        };
+        let cle = Arc::as_ptr(faces) as usize;
+        if self.textures_faces.as_ref().is_some_and(|(c, _)| *c == cle) {
+            return;
+        }
+        let groupes = std::array::from_fn(|a| {
+            let image = &faces.images[a];
+            let texture = device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("vue3d face"),
+                    size: wgpu::Extent3d {
+                        width: image.taille[0].max(1),
+                        height: image.taille[1].max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &image.rvba,
+            );
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vue3d face"),
+                layout: &self.disposition_face,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.echantillonneur),
+                    },
+                ],
+            })
+        });
+        self.textures_faces = Some((cle, groupes));
     }
 
     /// Tampon des paramètres par objet pour `capacite` objets, et son groupe de liaison (un bloc vu à la fois).
@@ -736,10 +1034,7 @@ impl Gpu {
     }
 
     fn preparer_maillages(&mut self, device: &wgpu::Device, objets: &[&Objet3d]) {
-        let cles: Vec<(usize, usize)> = objets
-            .iter()
-            .map(|o| (Arc::as_ptr(&o.maillage) as usize, Arc::as_ptr(&o.couleurs) as usize))
-            .collect();
+        let cles: Vec<(usize, usize, usize)> = objets.iter().map(|o| o.cle()).collect();
         self.maillages.retain(|m| cles.contains(&m.cle));
         for (o, cle) in objets.iter().zip(cles) {
             if self.maillages.iter().any(|m| m.cle == cle) {
@@ -758,7 +1053,9 @@ impl Gpu {
                 p.iter()
                     .chain(n)
                     .for_each(|v| octets.extend_from_slice(&v.to_le_bytes()));
-                octets.extend_from_slice(&[c[0], c[1], c[2], 255]);
+                // Quatrième octet : relief du sommet (0 sans relief).
+                let relief = o.relief.as_ref().and_then(|r| r.get(i)).copied().unwrap_or(0);
+                octets.extend_from_slice(&[c[0], c[1], c[2], relief]);
             }
             let indices: Vec<u8> = m.faces.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
             let creer = |contenu: &[u8], usage| {
@@ -782,7 +1079,7 @@ impl Gpu {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         camera: &Camera,
-        plan: Option<PlanCoupe>,
+        (plan, entaille): (Option<PlanCoupe>, Option<&Entaille>),
         objets: &[&Objet3d],
         aspect: f32,
     ) {
@@ -795,12 +1092,42 @@ impl Gpu {
         let (n, d) = plan.map_or(([0.0; 3], 0.0), |p| (p.normale, p.decalage));
         let mut uniformes: Vec<u8> = matrice.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         let actif = if plan.is_some() { 1.0 } else { 0.0 };
-        for v in [
-            -avant[0], -avant[1], -avant[2], actif, n[0], n[1], n[2], d, oeil[0], oeil[1], oeil[2], 0.0,
-        ] {
+        let (centre, signes, entaillee) = match entaille {
+            Some(e) => (e.centre, e.signes(oeil), 1.0),
+            None => ([0.0; 3], [0.0; 3], 0.0),
+        };
+        #[rustfmt::skip]
+        let scene = [
+            -avant[0], -avant[1], -avant[2], actif,
+            n[0], n[1], n[2], d,
+            oeil[0], oeil[1], oeil[2], 0.0,
+            centre[0], centre[1], centre[2], entaillee,
+            signes[0], signes[1], signes[2], 0.0,
+        ];
+        for v in scene {
             uniformes.extend_from_slice(&v.to_le_bytes());
         }
         queue.write_buffer(&self.uniformes, 0, &uniformes);
+
+        // Faces de l'entaille : seulement si leurs textures sont prêtes.
+        let faces = entaille
+            .zip(self.textures_faces.as_ref())
+            .and_then(|(e, (_, groupes))| {
+                let sommets = sommets_faces(e, oeil);
+                (!sommets.is_empty()).then(|| {
+                    let octets: Vec<u8> = sommets
+                        .iter()
+                        .flat_map(|(_, s)| s.iter().flat_map(|v| v.to_le_bytes()))
+                        .collect();
+                    let tampon = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("vue3d face"),
+                        contents: &octets,
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    let axes: Vec<usize> = sommets.iter().map(|(a, _)| *a).collect();
+                    (tampon, axes, groupes)
+                })
+            });
 
         // Ordre de dessin : les opaques, puis le verre du plus lointain au plus proche.
         let mut ordre: Vec<usize> = (0..objets.len()).filter(|&i| !objets[i].transparent()).collect();
@@ -823,7 +1150,10 @@ impl Gpu {
         let mut blocs = vec![0u8; objets.len() * BLOC_OBJET];
         for (i, o) in objets.iter().enumerate() {
             let coupe = if o.coupe { 1.0f32 } else { 0.0 };
-            for (k, v) in [o.opacite, coupe].iter().enumerate() {
+            let relief = o.relief.is_some();
+            let ombre = if relief { o.ombre.clamp(0.0, 1.0) } else { 0.0 };
+            let niveaux = if relief { o.niveaux.max(0.0) } else { 0.0 };
+            for (k, v) in [o.opacite, coupe, ombre, niveaux].iter().enumerate() {
                 blocs[i * BLOC_OBJET + 4 * k..][..4].copy_from_slice(&v.to_le_bytes());
             }
         }
@@ -858,46 +1188,106 @@ impl Gpu {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Discard,
                     }),
-                    stencil_ops: None,
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             passe.set_bind_group(0, &self.groupe, &[]);
-            for (rang, &i) in ordre.iter().enumerate() {
-                let o = objets[i];
-                let cle = (Arc::as_ptr(&o.maillage) as usize, Arc::as_ptr(&o.couleurs) as usize);
-                let Some(m) = self.maillages.iter().find(|m| m.cle == cle) else {
-                    continue;
+            let maillages = &self.maillages;
+            let dessiner = |passe: &mut wgpu::RenderPass, i: usize, pipelines: &[&wgpu::RenderPipeline]| {
+                let cle = objets[i].cle();
+                let Some(m) = maillages.iter().find(|m| m.cle == cle) else {
+                    return;
                 };
                 passe.set_bind_group(1, &self.groupe_objet, &[(i * BLOC_OBJET) as u32]);
                 passe.set_vertex_buffer(0, m.sommets.slice(..));
                 passe.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-                if rang < premier_verre {
-                    passe.set_pipeline(&self.opaque);
+                for p in pipelines {
+                    passe.set_pipeline(p);
                     passe.draw_indexed(0..m.nombre, 0, 0..1);
-                } else {
-                    for p in &self.verre {
-                        passe.set_pipeline(p);
-                        passe.draw_indexed(0..m.nombre, 0, 0..1);
-                    }
                 }
+            };
+            for &i in &ordre[..premier_verre] {
+                dessiner(&mut passe, i, &[&self.opaque]);
+            }
+            if let Some((tampon, axes, groupes)) = &faces {
+                for &i in ordre[..premier_verre].iter().filter(|&&i| objets[i].coupe) {
+                    dessiner(&mut passe, i, &[&self.pochoir]);
+                }
+                passe.set_pipeline(&self.faces);
+                passe.set_stencil_reference(0);
+                passe.set_vertex_buffer(0, tampon.slice(..));
+                for (k, &axe) in axes.iter().enumerate() {
+                    passe.set_bind_group(1, &groupes[axe], &[]);
+                    passe.draw(6 * k as u32..6 * k as u32 + 6, 0..1);
+                }
+            }
+            for &i in &ordre[premier_verre..] {
+                dessiner(&mut passe, i, &[&self.verre[0], &self.verre[1]]);
             }
         }
         queue.submit([encodeur.finish()]);
     }
 }
 
-/// Uniformes de la scène : matrice (16 × f32), lumière et indicateur de coupe, plan, œil (3 × 4 × f32).
-const TAILLE_UNIFORMES: u64 = 112;
+/// Rectangles des faces de l'entaille visibles depuis `oeil` : pour chaque axe retenu, six sommets (position, puis
+/// coordonnées dans l'image de cet axe). La face de l'axe `a` est dans le plan `centre[a]` et va du centre au bord de la
+/// boîte, du côté de l'œil ; elle manque si le centre est hors de la boîte.
+fn sommets_faces(entaille: &Entaille, oeil: [f32; 3]) -> Vec<(usize, [f32; 30])> {
+    let Some(faces) = &entaille.faces else {
+        return Vec::new();
+    };
+    let (c, s) = (entaille.centre, entaille.signes(oeil));
+    let bord: [f32; 3] = std::array::from_fn(|k| if s[k] > 0.0 { faces.max[k] } else { faces.min[k] });
+    if (0..3).any(|k| !(faces.min[k] < c[k] && c[k] < faces.max[k])) {
+        return Vec::new();
+    }
+    (0..3)
+        .map(|a| {
+            let (b, h) = axes_de_face(a);
+            let coin = |vb: f32, vh: f32| {
+                let mut p = c;
+                p[b] = vb;
+                p[h] = vh;
+                let u = (vb - faces.min[b]) / (faces.max[b] - faces.min[b]);
+                let v = (vh - faces.min[h]) / (faces.max[h] - faces.min[h]);
+                [p[0], p[1], p[2], u, v]
+            };
+            let coins = [
+                coin(c[b], c[h]),
+                coin(bord[b], c[h]),
+                coin(bord[b], bord[h]),
+                coin(c[b], bord[h]),
+            ];
+            let mut sommets = [0.0; 30];
+            for (k, i) in [0, 1, 2, 0, 2, 3].into_iter().enumerate() {
+                sommets[5 * k..5 * k + 5].copy_from_slice(&coins[i]);
+            }
+            (a, sommets)
+        })
+        .collect()
+}
 
-/// Position (3 × f32), normale (3 × f32), couleur (4 × u8).
+/// Uniformes de la scène : matrice (16 × f32), puis lumière et indicateur de coupe, plan, œil, centre et indicateur
+/// de l'entaille, signes de l'entaille (5 × 4 × f32).
+const TAILLE_UNIFORMES: u64 = 144;
+
+/// Sommet d'une face de l'entaille : position (3 × f32), coordonnées dans l'image (2 × f32).
+const TAILLE_SOMMET_FACE: usize = 20;
+
+/// Position (3 × f32), normale (3 × f32), couleur et relief (4 × u8).
 const TAILLE_SOMMET: usize = 28;
 
 const SHADER: &str = r#"
-struct Scene { vp: mat4x4<f32>, lumiere: vec4<f32>, plan: vec4<f32>, oeil: vec4<f32> };
-struct Objet { opacite: f32, coupe: f32 };
+struct Scene {
+    vp: mat4x4<f32>, lumiere: vec4<f32>, plan: vec4<f32>, oeil: vec4<f32>, entaille: vec4<f32>, signes: vec4<f32>,
+};
+struct Objet { opacite: f32, coupe: f32, ombre: f32, niveaux: f32 };
 @group(0) @binding(0) var<uniform> u: Scene;
 @group(1) @binding(0) var<uniform> o: Objet;
 
@@ -907,6 +1297,7 @@ struct Sortie {
     @location(0) n: vec3<f32>,
     @location(1) c: vec3<f32>,
     @location(2) p: vec3<f32>,
+    @location(3) relief: f32,
 };
 
 @vertex fn vs(e: Entree) -> Sortie {
@@ -915,19 +1306,35 @@ struct Sortie {
     s.n = e.n;
     s.c = pow(e.c.rgb, vec3<f32>(2.2));
     s.p = e.p;
+    s.relief = e.c.a;
     return s;
 }
 
 // Éclairage frontal (lampe sur la caméra), deux faces, terme ambiant. Coupe : les fragments devant le plan sont
-// écartés, et les faces arrière, visibles par l'ouverture, assombries. Verre : opacité renforcée sur le contour.
+// écartés, et les faces arrière, visibles par l'ouverture, assombries ; de même pour le huitième d'espace de
+// l'entaille. Relief (0 crête, 1 fond) : courbes de niveau à mi-chemin entre deux niveaux entiers, pour que les
+// plages à 0 ou à 1 restent sans filet, et ombre dans les sillons. Verre : opacité renforcée sur le contour.
 @fragment fn fs(s: Sortie, @builtin(front_facing) avant: bool) -> @location(0) vec4<f32> {
+    let niveau = s.relief * o.niveaux;
+    let pente = max(fwidth(niveau), 1e-5);
     let coupe = u.lumiere.w > 0.5 && o.coupe > 0.5;
     if coupe && dot(u.plan.xyz, s.p) > u.plan.w {
         discard;
     }
+    let entaille = u.entaille.w > 0.5 && o.coupe > 0.5;
+    let q = (s.p - u.entaille.xyz) * u.signes.xyz;
+    if entaille && q.x > 0.0 && q.y > 0.0 && q.z > 0.0 {
+        discard;
+    }
+    var c = s.c;
+    if o.niveaux > 0.0 {
+        let filet = 1.0 - smoothstep(0.0, 1.4, abs(fract(niveau) - 0.5) / pente);
+        c = mix(c, c * 0.3, filet * 0.85);
+    }
+    c = c * (1.0 - o.ombre * pow(clamp(s.relief, 0.0, 1.0), 0.6));
     let d = abs(dot(normalize(s.n), u.lumiere.xyz));
-    var c = s.c * (0.2 + 0.8 * d);
-    if coupe && !avant {
+    c = c * (0.2 + 0.8 * d);
+    if (coupe || entaille) && !avant {
         c = c * 0.45;
     }
     if o.opacite >= 1.0 {
@@ -936,6 +1343,37 @@ struct Sortie {
     let bord = pow(1.0 - d, 3.0);
     let a = clamp(o.opacite + (1.0 - o.opacite) * 0.7 * bord, 0.0, 1.0);
     return vec4<f32>(c + vec3<f32>(0.15) * bord, a);
+}
+"#;
+
+/// Faces de l'entaille : l'image du volume, sans éclairage (comme dans une vue de coupe).
+const SHADER_FACE: &str = r#"
+struct Scene {
+    vp: mat4x4<f32>, lumiere: vec4<f32>, plan: vec4<f32>, oeil: vec4<f32>, entaille: vec4<f32>, signes: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> u: Scene;
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var echantillonneur: sampler;
+
+struct Sortie { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) p: vec3<f32> };
+
+@vertex fn vs(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>) -> Sortie {
+    var s: Sortie;
+    s.pos = u.vp * vec4<f32>(p, 1.0);
+    s.uv = uv;
+    s.p = p;
+    return s;
+}
+
+// Un filet de la couleur d'accent suit les trois arêtes où les faces se rejoignent : sans lui, des faces sans
+// éclairage se confondent. Dans le plan d'une face, l'écart au centre est nul sur son axe ; le plus petit des deux
+// autres écarts est la distance à l'arête la plus proche.
+@fragment fn fs(s: Sortie) -> @location(0) vec4<f32> {
+    let gris = textureSample(image, echantillonneur, s.uv).rgb;
+    let q = abs(s.p - u.entaille.xyz);
+    let arete = q.x + q.y + q.z - max(q.x, max(q.y, q.z));
+    let filet = 1.0 - smoothstep(0.6, 1.6, arete / max(fwidth(arete), 1e-6));
+    return vec4<f32>(mix(gris, vec3<f32>(0.527, 0.202, 0.068), filet * 0.9), 1.0);
 }
 "#;
 
@@ -1059,12 +1497,71 @@ mod tests {
     fn rayon_touche_le_sommet_le_plus_proche_de_l_impact() {
         let objet = Objet3d::new(Arc::new(tetraedre()), Arc::new(vec![[255; 3]]));
         // Rayon le long de −z, juste à côté du sommet (0, 0, 1) : il touche la face oblique près de ce sommet.
-        let s = premier_sommet_touche(&[&objet], [0.05, 0.05, 5.0], [0.0, 0.0, -1.0]);
+        let rien = |_: &Objet3d, _: [f32; 3]| false;
+        let s = premier_sommet_touche(&[&objet], [0.05, 0.05, 5.0], [0.0, 0.0, -1.0], rien);
         assert_eq!(s, Some([0.0, 0.0, 1.0]));
         assert_eq!(
-            premier_sommet_touche(&[&objet], [2.0, 2.0, 5.0], [0.0, 0.0, -1.0]),
+            premier_sommet_touche(&[&objet], [2.0, 2.0, 5.0], [0.0, 0.0, -1.0], rien),
             None
         );
+        // Entaille au-dessus de z = 0,5, vers l'œil : l'impact près du sommet (0, 0, 1) est retiré, le rayon continue
+        // jusqu'à la base (z = 0).
+        let entaille = Entaille {
+            centre: [-1.0, -1.0, 0.5],
+            faces: None,
+        };
+        let oeil = [0.05, 0.05, 5.0];
+        let s = premier_sommet_touche(&[&objet], oeil, [0.0, 0.0, -1.0], |_, p| entaille.retire(oeil, p));
+        assert_eq!(s, Some([0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn entaille_du_cote_de_l_oeil_et_faces_dans_la_boite() {
+        let image = ImageFace {
+            taille: [1, 1],
+            rvba: vec![0; 4],
+        };
+        let mut entaille = Entaille {
+            centre: [1.0, 2.0, 3.0],
+            faces: Some(Arc::new(FacesEntaille {
+                min: [0.0, 0.0, 0.0],
+                max: [4.0, 4.0, 4.0],
+                images: [image.clone(), image.clone(), image],
+            })),
+        };
+        let oeil = [10.0, -10.0, 10.0];
+        assert_eq!(entaille.signes(oeil), [1.0, -1.0, 1.0]);
+        assert!(entaille.retire(oeil, [2.0, 1.0, 3.5]));
+        assert!(!entaille.retire(oeil, [2.0, 3.0, 3.5]), "de l'autre côté en y");
+        assert!(!entaille.retire(oeil, [0.5, 1.0, 3.5]), "de l'autre côté en x");
+        // Face sagittale (axe 0) : dans le plan x = 1, de y = 2 vers y = 0 (côté de l'œil), de z = 3 vers z = 4.
+        let faces = sommets_faces(&entaille, oeil);
+        assert_eq!(faces.len(), 3);
+        let (axe, s) = faces[0];
+        assert_eq!(axe, 0);
+        assert!(
+            s.chunks(5)
+                .all(|p| p[0] == 1.0 && (0.0..=2.0).contains(&p[1]) && (3.0..=4.0).contains(&p[2]))
+        );
+        // Coordonnées d'image : la position dans la boîte, y en largeur et z en hauteur.
+        assert_eq!(&s[..5], &[1.0, 2.0, 3.0, 0.5, 0.75]);
+        assert_eq!(&s[10..15], &[1.0, 0.0, 4.0, 0.0, 1.0]);
+        // Centre hors de la boîte : pas de face.
+        entaille.centre = [5.0, 2.0, 3.0];
+        assert!(sommets_faces(&entaille, oeil).is_empty());
+    }
+
+    #[test]
+    fn profondeur_de_la_crete_au_fond() {
+        // Crêtes positives, fonds négatifs : la crête vaut 0, le fond 255.
+        let champ: Vec<f32> = (0..=100).map(|i| 1.0 - i as f32 / 50.0).collect();
+        let p = profondeur_normalisee(&champ);
+        assert_eq!((p[0], p[100]), (0, 255));
+        assert!(p.windows(2).all(|w| w[0] <= w[1]));
+        assert!((120..=135).contains(&p[50]), "milieu : {}", p[50]);
+        // Valeurs non finies et champ constant : pas de panique, crête partout où l'on ne sait pas.
+        assert_eq!(profondeur_normalisee(&[f32::NAN, 1.0])[0], 0);
+        assert_eq!(profondeur_normalisee(&[]), Vec::<u8>::new());
     }
 
     #[test]
