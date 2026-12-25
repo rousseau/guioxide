@@ -330,7 +330,7 @@ impl EcranBenchmark {
                             match j.libelle_session(l) {
                                 Some(session) => {
                                     if ui
-                                        .small_button("ouvrir")
+                                        .small_button("Ouvrir")
                                         .on_hover_text(format!("{session} dans Examiner (atlas, surfaces, simulation)"))
                                         .clicked()
                                         && let Some(bids) = j.bids.clone()

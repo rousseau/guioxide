@@ -17,7 +17,7 @@ Statut de chaque ligne : **existant** (déjà écrit ainsi par l'outil), **à ad
 - **Racine de l'étude** : la racine BIDS elle-même, ou son parent quand la racine BIDS s'appelle
   `sourcedata/` (convention des buckets Garage : `sourcedata/` et `derivatives/` côte à côte).
 - **Dérivées** : `<sortie>/derivatives/<pipeline>/sub-*/ses-*/<modalité>/`, où `<sortie>` est
-  la racine de l'étude (mode « étude ») ou un répertoire libre (mode « test »).
+  la racine de l'étude (mode « étude ») ou un dossier de sortie à part (mode « à part »).
   `<pipeline>` = `<binaire>-<méthode>` : `medx-fetalbet`, `medx-svr`, `medx-bounti`,
   `surfx-surfaces`, `gyroxide`.
 - **Chaque dossier `<pipeline>/` contient un `dataset_description.json`** avec

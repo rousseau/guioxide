@@ -379,9 +379,9 @@ impl Esquisses {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     for (vue, nom, gauche) in [
-                        (VuePredefinie::Laterale, "latérale G", true),
-                        (VuePredefinie::Laterale, "latérale D", false),
-                        (VuePredefinie::Dorsale, "dorsale", true),
+                        (VuePredefinie::Laterale, "Latérale G", true),
+                        (VuePredefinie::Laterale, "Latérale D", false),
+                        (VuePredefinie::Dorsale, "Dorsale", true),
                     ] {
                         if ui.button(nom).clicked()
                             && let Some(c) = &mut self.vue.camera
@@ -389,7 +389,7 @@ impl Esquisses {
                             c.regarder(vue, gauche);
                         }
                     }
-                    if ui.button("recadrer").clicked() {
+                    if ui.button("Recadrer").clicked() {
                         self.vue.recadrer();
                     }
                 });
@@ -398,7 +398,7 @@ impl Esquisses {
                 if ui
                     .add_enabled(
                         !objets.is_empty() && cible.is_some(),
-                        egui::Button::new("exporter la scène (.glb)"),
+                        egui::Button::new("Exporter la scène (.glb)"),
                     )
                     .on_hover_text(
                         "glTF binaire, en mètres, y vers le haut : pour Blender (scripts/blender/rendu_glb.py)",

@@ -316,7 +316,7 @@ impl Base {
         if !proposition.is_empty()
             && note.as_str() != proposition
             && ui
-                .small_button("reprendre le constat automatique")
+                .small_button("Reprendre le constat automatique")
                 .on_hover_text(proposition)
                 .clicked()
         {
@@ -336,10 +336,10 @@ impl Base {
                 (_, true) => Some("indiquer l'opérateur"),
                 (Some(_), false) => None,
             };
-            let bouton = ui.add_enabled(manque.is_none(), egui::Button::new("Enregistrer →"));
+            let bouton = ui.add_enabled(manque.is_none(), egui::Button::new("Enregistrer"));
             let bouton = match manque {
                 Some(m) => bouton.on_disabled_hover_text(m),
-                None => bouton,
+                None => bouton.on_hover_text("écrit l'avis dans qc.tsv"),
             };
             if let (true, Some(avis)) = (bouton.clicked(), *avis) {
                 // Les motifs cochés dans l'espace Cohorte restent, sauf pour une étape validée.
