@@ -35,6 +35,10 @@ Le profil ULF lit les fichiers de `medx ulf` (medoxide, `docs/ULF.md`, S1.1) :
 - *Acquisition* : acquisitions ISMRMRD et leur SHA-256, étape 1 de chaque plan (`etape1/<plan>.h5`), recalage
   (`recalage.h5`), provenance (outil, version, commit, dispositif, durées, ligne de commande). Les fichiers HDF5 ne sont
   pas encore affichés.
+- *Séance Spinloop* : un dossier de séance importée (`manifest.json`) ouvre une fenêtre qui lance `medx ulf` sur la séance
+  telle quelle (medoxide n'en garde que les acquisitions au contrat multiplane-1), sans la modifier, vers
+  `<parent>/derivatives/medx-ulf/<séance>/<horodatage>/` ; la sortie s'ouvre dans le profil ULF quand elle est prête. Les
+  reconstructions déjà faites se rouvrent depuis la même fenêtre.
 - *Super-résolution* : `sr_a1.nii.gz` et `sr_a0.5.nii.gz` en vue triplanaire, écarts aux données par plan et par α,
   σ, poids et gain par plan, grandeurs globales (`sr.tsv`).
 
@@ -79,5 +83,4 @@ profil, au moins un contraste pour un profil BIDS, champs inconnus refusés.
 - Profils néonatal et adulte intégrés (jeux d'essai à choisir) ; le profil adulte ci-dessus s'écrit déjà sans code.
 - Les écrans BIDS restent ceux du fœtal (T2w, BOUNTI) : les rendre paramétrables par le profil (contraste de la chaîne,
   table d'étiquettes) est l'étape suivante.
-- Ouvrir une séance Spinloop brute (ISMRMRD) et lancer `medx ulf` depuis guioxide ; validation par l'opérateur pour le
-  profil ULF.
+- Validation par l'opérateur pour le profil ULF ; choisir la série quand une séance Spinloop en tient plusieurs.

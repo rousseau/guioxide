@@ -44,6 +44,7 @@ mod ouverture;
 mod pdf;
 mod reconstruction;
 mod simulation;
+mod spinloop;
 mod surfaces;
 mod tableau;
 mod ulf;
