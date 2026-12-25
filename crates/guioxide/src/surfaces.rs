@@ -1,6 +1,6 @@
 //! Onglet 3 · Surfaces : maillages de surfoxide, contours dans trois coupes, vue 3D colorée par un champ par sommet
-//! (relief de la profondeur sulcale en ombre et en courbes de niveau, entaille qui montre le volume), contrôle des
-//! maillages.
+//! (relief de la profondeur sulcale en ombre et en courbes de niveau, entaille qui montre le volume) ou par les puits
+//! sulcaux et leurs bassins, contrôle des maillages.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use egui::{Color32, RichText, Ui, Vec2};
 use egui_wgpu::RenderState;
 use guioxide_bids::{CheminsSession, Etape};
-use guioxide_data::{Maillage, SurfQc, TableEtiquettes, lire_controle_surfaces};
+use guioxide_data::{Maillage, Puits, SurfQc, TableEtiquettes, lire_controle_surfaces};
 use guioxide_geom::{Orientation, PointMonde, Volume};
 use guioxide_view::coupe::{Couche, Rendu, Surface, TypeVue, VueCoupe};
 use guioxide_view::entaille::faces_entaille;
@@ -41,6 +41,8 @@ pub(crate) enum Coloration {
     Courbure,
     Profondeur,
     Epaisseur,
+    /// Puits sulcaux (`surfx pits`) en noir, chaque bassin d'une couleur, paroi médiale en gris.
+    Puits,
 }
 
 impl Coloration {
@@ -51,6 +53,7 @@ impl Coloration {
             Coloration::Courbure => Some(("curv", true)),
             Coloration::Profondeur => Some(("sulc", true)),
             Coloration::Epaisseur => Some(("thickness", false)),
+            Coloration::Puits => None,
         }
     }
 
@@ -60,8 +63,53 @@ impl Coloration {
             Coloration::Courbure => "courbure",
             Coloration::Profondeur => "profondeur sulcale",
             Coloration::Epaisseur => "épaisseur (mm)",
+            Coloration::Puits => "puits sulcaux et bassins",
         }
     }
+}
+
+/// Fichier des puits sulcaux (`<prefixe>_hemi-X_pits.shape.gii`, `surfx pits` ou `surfx run --pits`).
+const FICHIER_PUITS: &str = "pits";
+/// Couleur des puits (et de leurs voisins immédiats, pour qu'ils se voient) et des sommets hors du cortex.
+const COULEUR_PUITS: [u8; 3] = [0x14, 0x14, 0x14];
+const COULEUR_EXCLU: [u8; 3] = [0xB4, 0xB4, 0xB4];
+
+/// Couleur du bassin `b` : teintes espacées du nombre d'or, pour que deux bassins voisins se distinguent.
+fn couleur_bassin(b: i32) -> [u8; 3] {
+    if b < 0 {
+        return COULEUR_EXCLU;
+    }
+    let h = (b as f32 * 0.618_034).fract() * 6.0;
+    let (s, v) = (0.55, 0.92);
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, bl) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    [r, g, bl].map(|t| ((t + m) * 255.0).round() as u8)
+}
+
+/// Couleurs par sommet des puits et de leurs bassins sur le maillage `m` (même nombre de sommets).
+fn colorer_puits(m: &Maillage, puits: &Puits) -> Vec<[u8; 3]> {
+    let mut couleurs: Vec<[u8; 3]> = puits.bassins.iter().map(|&b| couleur_bassin(b)).collect();
+    let mut marque = vec![false; couleurs.len()];
+    for &s in &puits.sommets {
+        marque[s as usize] = true;
+    }
+    for f in &m.faces {
+        if f.iter().any(|&s| marque[s as usize]) {
+            for &s in f {
+                couleurs[s as usize] = COULEUR_PUITS;
+            }
+        }
+    }
+    couleurs
 }
 
 /// Champ de la profondeur sulcale, qui porte le relief (ombre et courbes de niveau).
@@ -192,6 +240,14 @@ impl Surfaces {
                 .collect(),
             None => BTreeMap::new(),
         };
+        let puits: BTreeMap<Option<&str>, Statut<Puits>> = if self.coloration == Coloration::Puits {
+            HEMISPHERES
+                .iter()
+                .map(|h| (*h, base.puits(&chemins.champ(FICHIER_PUITS, *h))))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let avec_relief = self.ombre || self.niveaux;
         let profondeurs: BTreeMap<Option<&str>, Statut<Vec<f32>>> = if avec_relief {
             HEMISPHERES
@@ -236,7 +292,20 @@ impl Surfaces {
                 .get(&ligne.hemi)
                 .and_then(Statut::pret)
                 .filter(|c| c.len() == m.sommets.len());
+            let puits_ligne = puits
+                .get(&ligne.hemi)
+                .and_then(Statut::pret)
+                .filter(|p| p.bassins.len() == m.sommets.len());
             let couleurs = match (champ, self.coloration.champ()) {
+                _ if puits_ligne.is_some() => {
+                    let p = puits_ligne.expect("vérifié");
+                    let cle = (id, Arc::as_ptr(p) as usize);
+                    self.couleurs
+                        .entry(cle)
+                        .or_insert_with(|| (Arc::new(colorer_puits(m, p)), (0.0, 0.0)))
+                        .0
+                        .clone()
+                }
                 (Some(c), Some((_, divergent))) => {
                     let cle = (id, Arc::as_ptr(c) as usize);
                     let (couleurs, bornes) = self
@@ -354,8 +423,28 @@ impl Surfaces {
                         Coloration::Courbure,
                         Coloration::Profondeur,
                         Coloration::Epaisseur,
+                        Coloration::Puits,
                     ] {
                         ui.radio_value(&mut self.coloration, c, c.libelle());
+                    }
+                    if self.coloration == Coloration::Puits {
+                        for (hemi, statut) in &puits {
+                            if !matches!(statut, Statut::Absent) || hemi.is_some() {
+                                ui.horizontal(|ui| {
+                                    icone_statut(ui, statut);
+                                    let texte = match statut.pret() {
+                                        Some(p) => format!("{} puits · {}", p.sommets.len(), libelle_hemi(*hemi)),
+                                        None => format!("puits · {}", libelle_hemi(*hemi)),
+                                    };
+                                    ui.label(RichText::new(texte).small());
+                                });
+                            }
+                        }
+                        ui.label(
+                            RichText::new("puits en noir, un bassin par couleur, paroi médiale en gris")
+                                .small()
+                                .color(theme::TEXTE_SECONDAIRE),
+                        );
                     }
                     if let Some((nom, _)) = self.coloration.champ() {
                         for (hemi, statut) in &champs {
@@ -692,4 +781,34 @@ fn barre_de_couleur(ui: &mut Ui, bas: f32, haut: f32, divergent: bool) {
         ui.add_space((rect.width() - 80.0).max(0.0));
         ui.label(RichText::new(f(haut)).small().monospace());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bassins_distincts_puits_et_paroi_marques() {
+        assert_eq!(couleur_bassin(-1), COULEUR_EXCLU);
+        let teintes: Vec<[u8; 3]> = (0..8).map(couleur_bassin).collect();
+        for i in 0..8 {
+            for j in i + 1..8 {
+                assert_ne!(teintes[i], teintes[j], "bassins {i} et {j}");
+            }
+        }
+        // Deux triangles (0, 1, 2) et (2, 3, 4) : le puits 0 noircit son triangle, pas l'autre.
+        let m = Maillage {
+            sommets: vec![[0.0; 3]; 5],
+            faces: vec![[0, 1, 2], [2, 3, 4]],
+            ..Default::default()
+        };
+        let p = Puits {
+            sommets: vec![0],
+            bassins: vec![0, 0, 0, 1, -1],
+        };
+        let c = colorer_puits(&m, &p);
+        assert_eq!(&c[..3], &[COULEUR_PUITS; 3]);
+        assert_eq!(c[3], couleur_bassin(1));
+        assert_eq!(c[4], COULEUR_EXCLU);
+    }
 }

@@ -7,8 +7,8 @@ use std::sync::{Arc, mpsc};
 use std::time::SystemTime;
 
 use crate::{
-    ChampVectoriel, Maillage, MaillageVolumique, VolumeLu, lire_champ, lire_champ_vectoriel, lire_surface,
-    lire_vecteurs, lire_volume, lire_vtu,
+    ChampVectoriel, Maillage, MaillageVolumique, Puits, VolumeLu, lire_champ, lire_champ_vectoriel, lire_puits,
+    lire_surface, lire_vecteurs, lire_volume, lire_vtu,
 };
 
 /// État d'un fichier demandé.
@@ -76,6 +76,18 @@ impl Chargeur<Vec<f32>> {
         Chargeur::new(
             |c| lire_champ(c).map_err(|e| e.to_string()),
             |v| v.len() * 4,
+            limite,
+            reveil,
+        )
+    }
+}
+
+impl Chargeur<Puits> {
+    /// Puits sulcaux (`_pits.shape.gii`) ; `limite` en octets.
+    pub fn puits(limite: usize, reveil: impl Fn() + Send + Sync + 'static) -> Self {
+        Chargeur::new(
+            |c| lire_puits(c).map_err(|e| e.to_string()),
+            |p| (p.sommets.len() + p.bassins.len()) * 4,
             limite,
             reveil,
         )

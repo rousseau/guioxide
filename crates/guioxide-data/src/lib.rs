@@ -37,7 +37,7 @@ pub use benchmark::{JeuBenchmark, LigneBenchmark, Mesure, Sens, est_benchmark, l
 pub use chargeur::{Chargeur, Etat};
 pub use croissance::{Courbe, Courbes, Position, Z95};
 pub use etiquettes::{Etiquette, TableEtiquettes, couleur_par_defaut};
-pub use gifti::{Maillage, SurfQc, lire_champ, lire_controle_surfaces, lire_surface, lire_vecteurs};
+pub use gifti::{Maillage, Puits, SurfQc, lire_champ, lire_controle_surfaces, lire_puits, lire_surface, lire_vecteurs};
 pub use simulation::{SequenceRow, State, Status, lire_etat_run, lire_sequence, lister_runs};
 pub use svr::{MouvementCoupe, PointMouvement, QualiteCoupe, lire_mouvement, lire_qualite, mouvement_par_coupe};
 pub use tsv::Tableau;

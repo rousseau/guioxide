@@ -63,6 +63,40 @@ pub fn lire_champ(chemin: &Path) -> Result<Vec<f32>, ErreurDonnees> {
     Ok(champ.values.into_iter().map(|v| v as f32).collect())
 }
 
+/// Puits sulcaux d'une surface (`surfx pits`, `_pits.shape.gii`) : sommets des puits et bassin de chaque sommet
+/// (`-1` : sommet exclu, paroi médiale).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Puits {
+    pub sommets: Vec<u32>,
+    pub bassins: Vec<i32>,
+}
+
+/// Lit les champs `pits` (1 au puits) et `basins` (numéro du bassin, `-1` hors du cortex) de `surfx pits`.
+pub fn lire_puits(chemin: &Path) -> Result<Puits, ErreurDonnees> {
+    let champs = surfoxide_io::gifti::read_fields(chemin).map_err(|e| ErreurDonnees::format(chemin, e))?;
+    let trouver = |nom: &str| {
+        champs
+            .iter()
+            .find(|c| c.name == nom)
+            .map(|c| &c.values)
+            .ok_or_else(|| ErreurDonnees::format(chemin, format!("champ « {nom} » absent")))
+    };
+    let (marques, bassins) = (trouver("pits")?, trouver("basins")?);
+    if marques.len() != bassins.len() {
+        return Err(ErreurDonnees::format(
+            chemin,
+            "champs pits et basins de longueurs différentes",
+        ));
+    }
+    Ok(Puits {
+        sommets: (0..marques.len())
+            .filter(|&i| marques[i] > 0.5)
+            .map(|i| i as u32)
+            .collect(),
+        bassins: bassins.iter().map(|&b| b.round() as i32).collect(),
+    })
+}
+
 /// Lit un champ de vecteurs par sommet GIfTI (`N × 3`, intent `NIFTI_INTENT_VECTOR` : directions principales de
 /// courbure, contrat 1.2) : premier tableau à deux dimensions de 3 colonnes ; flottants 32 bits, encodage ASCII, base64
 /// ou base64 compressé (gzip/zlib), ordre des lignes ou des colonnes.
@@ -160,6 +194,29 @@ fn analyser_vecteurs(texte: &str) -> Result<Vec<[f32; 3]>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn puits_et_bassins_de_surfx() {
+        use surfoxide_core::VertexField;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x_hemi-L_pits.shape.gii");
+        surfoxide_io::gifti::write_fields(
+            &p,
+            &[
+                VertexField::new("pits", vec![0.0, 1.0, 0.0, 0.0, 1.0]),
+                VertexField::new("basins", vec![0.0, 0.0, -1.0, 1.0, 1.0]),
+            ],
+            &Default::default(),
+        )
+        .unwrap();
+        let r = lire_puits(&p).unwrap();
+        assert_eq!(r.sommets, vec![1, 4]);
+        assert_eq!(r.bassins, vec![0, 0, -1, 1, 1]);
+        let seul = dir.path().join("x_hemi-L_sulc.shape.gii");
+        surfoxide_io::gifti::write_fields(&seul, &[VertexField::new("sulc", vec![0.0; 5])], &Default::default())
+            .unwrap();
+        assert!(lire_puits(&seul).is_err());
+    }
 
     #[test]
     fn vecteurs_par_sommet() {
