@@ -179,7 +179,7 @@ impl Cohorte {
                         .small()
                         .color(theme::TEXTE_SECONDAIRE),
                 );
-                if ui.small_button("nouveau tirage").clicked() {
+                if ui.small_button("Nouveau tirage").clicked() {
                     self.graine = crate::comparer::graine_du_moment();
                     self.a_refaire = true;
                 }
@@ -257,7 +257,8 @@ impl Cohorte {
                 _ => None,
             };
             let bouton = ui
-                .add_enabled(manque.is_none(), egui::Button::new("Enregistrer · Entrée"))
+                .add_enabled(manque.is_none(), egui::Button::new("Enregistrer"))
+                .on_hover_text("écrit l'avis dans qc.tsv et passe à la séance suivante · touche Entrée")
                 .on_disabled_hover_text(manque.unwrap_or_default());
             let entree = manque.is_none() && raccourci(ui, Key::Enter);
             if (bouton.clicked() || entree)

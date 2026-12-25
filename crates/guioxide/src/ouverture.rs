@@ -441,7 +441,7 @@ impl EcranOuverture {
                         let ligne = selection.and_then(|i| ouvert.lignes.get(i));
                         let texte = match ligne {
                             Some(l) => format!("Ouvrir {} →", ouvert.libelle(l)),
-                            None => "Choisir une session".to_owned(),
+                            None => "Choisir une séance".to_owned(),
                         };
                         if ui.add_enabled(ligne.is_some(), egui::Button::new(texte)).clicked() {
                             actions.push(Action::OuvrirSession);
@@ -470,7 +470,7 @@ impl EcranOuverture {
                 ui.label("Sujets");
                 ui.label(jeu.sujets.len().to_string());
                 ui.end_row();
-                ui.label("Sessions");
+                ui.label("Séances");
                 ui.label(jeu.nb_sessions().to_string());
                 ui.end_row();
             });
@@ -541,7 +541,7 @@ impl EcranOuverture {
         );
         ui.add_space(8.0);
         let libre = matches!(sortie, Sortie::Libre(_));
-        if ui.radio(libre, "Répertoire libre — tests").clicked() && !libre && !self.saisie_libre.trim().is_empty() {
+        if ui.radio(libre, "Dossier de sortie à part").clicked() && !libre && !self.saisie_libre.trim().is_empty() {
             actions.push(Action::ChangerSortie(Sortie::Libre(PathBuf::from(
                 self.saisie_libre.trim(),
             ))));
@@ -559,7 +559,7 @@ impl EcranOuverture {
             );
             let valide = champ.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui.button("Parcourir…").clicked() && self.parcourir.is_none() {
-                self.parcourir = Some(Dialogue::dossier(ui.ctx(), "Répertoire de sortie libre"));
+                self.parcourir = Some(Dialogue::dossier(ui.ctx(), "Dossier de sortie à part"));
             }
             if let Some(resultat) = self.parcourir.as_ref().and_then(Dialogue::resultat) {
                 self.parcourir = None;
@@ -616,7 +616,7 @@ impl EcranOuverture {
 
     fn tableau(&mut self, ui: &mut Ui, ouvert: &JeuOuvert, selection: &mut Option<usize>, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.recherche).hint_text("Rechercher un sujet ou une session"));
+            ui.add(egui::TextEdit::singleline(&mut self.recherche).hint_text("Rechercher un sujet ou une séance"));
         });
         ui.add_space(4.0);
         let visibles = self.lignes_visibles(ouvert);
@@ -647,7 +647,7 @@ impl EcranOuverture {
             .column(Column::remainder())
             .header(hauteur, |mut entete| {
                 entete.col(|ui| {
-                    self.entete_triable(ui, "Session", Tri::Session);
+                    self.entete_triable(ui, "Séance", Tri::Session);
                 });
                 entete.col(|ui| {
                     let reponse = self.entete_triable(ui, &abrege_age, Tri::Age);

@@ -738,11 +738,11 @@ impl Application {
                 }
                 let pastille = match self.sortie {
                     Sortie::Etude => "Sortie : étude",
-                    Sortie::Libre(_) => "Sortie : test",
+                    Sortie::Libre(_) => "Sortie : à part",
                 };
                 if ui
                     .button(pastille)
-                    .on_hover_text("Choisir le répertoire de sortie")
+                    .on_hover_text("Choisir le dossier de sortie")
                     .clicked()
                 {
                     self.onglet = Onglet::Ouverture;
@@ -971,7 +971,7 @@ impl Application {
                     let texte = if self.ulf.is_some() {
                         "Comparer porte sur les séances d'un jeu BIDS"
                     } else {
-                        "Choisir une session sur l'écran d'ouverture"
+                        "Choisir une séance sur l'écran d'ouverture"
                     };
                     ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
                 });
@@ -1078,7 +1078,7 @@ impl Application {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        RichText::new("Choisir une session sur l'écran d'ouverture : cet onglet montre son sujet")
+                        RichText::new("Choisir une séance sur l'écran d'ouverture : cet onglet montre son sujet")
                             .color(theme::TEXTE_SECONDAIRE),
                     );
                 });
@@ -1165,7 +1165,7 @@ impl Application {
             ui.centered_and_justified(|ui| {
                 let texte = match self.selection {
                     Some(_) => format!("Visualiseur · {libelle}"),
-                    None => "Choisir une session sur l'écran d'ouverture".to_owned(),
+                    None => "Choisir une séance sur l'écran d'ouverture".to_owned(),
                 };
                 ui.label(RichText::new(texte).color(theme::TEXTE_SECONDAIRE));
             });
@@ -1375,7 +1375,7 @@ impl Application {
             .filter(|(o, i)| *i < o.lignes.len())
         else {
             self.fenetre_ajouts = false;
-            self.message = Some("choisir une session pour lui ajouter des fichiers".to_owned());
+            self.message = Some("choisir une séance pour lui ajouter des fichiers".to_owned());
             return;
         };
         let ligne = &mut ouvert.lignes[i];
@@ -1447,8 +1447,8 @@ fn etapes(
     etats: &[EtatEtape],
     contexte: Option<&Contexte>,
 ) {
-    ui.selectable_value(onglet, Onglet::Ouverture, "Sessions")
-        .on_hover_text("jeu ouvert, choix de la session et de la sortie");
+    ui.selectable_value(onglet, Onglet::Ouverture, "Séances")
+        .on_hover_text("jeu ouvert, choix de la séance et de la sortie");
     for (n, etape) in profil.etapes_de(espace) {
         let Some(etat) = etats.get(usize::from(n) - 1) else {
             continue;

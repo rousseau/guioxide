@@ -741,9 +741,9 @@ impl Tableau {
             let mut enfant = ui.new_child(egui::UiBuilder::new().max_rect(barre));
             enfant.horizontal(|ui| {
                 for (vue, nom, gauche) in [
-                    (VuePredefinie::Laterale, "latérale G", true),
-                    (VuePredefinie::Laterale, "latérale D", false),
-                    (VuePredefinie::Dorsale, "dorsale", true),
+                    (VuePredefinie::Laterale, "Latérale G", true),
+                    (VuePredefinie::Laterale, "Latérale D", false),
+                    (VuePredefinie::Dorsale, "Dorsale", true),
                 ] {
                     if ui.button(nom).clicked() {
                         for v in &mut self.vues {
@@ -756,7 +756,7 @@ impl Tableau {
                         }
                     }
                 }
-                if ui.button("recadrer").clicked() {
+                if ui.button("Recadrer").clicked() {
                     self.vues.iter_mut().for_each(Vue3d::recadrer);
                     self.camera = None;
                 }
@@ -1181,7 +1181,7 @@ impl Tableau {
                         });
                     }
                     let modele = *case;
-                    if self.cases.len() > 1 && ui.button("appliquer à toutes les vues").clicked() {
+                    if self.cases.len() > 1 && ui.button("Appliquer à toutes les vues").clicked() {
                         for c in &mut self.cases {
                             let seance = c.seance;
                             *c = Case { seance, ..modele };
