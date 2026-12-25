@@ -995,7 +995,7 @@ impl Calculs {
                     a.extend(
                         [
                             "--label",
-                            "guioxide",
+                            &label_simulation(hemi),
                             "--hemi",
                             hemi,
                             "--steps",
@@ -1142,8 +1142,30 @@ fn deja_fait(c: Calcul, chemins: &CheminsSession, session: &Session, hemi: Hemis
         Calcul::Segmentation => chemins.segmentation().exists(),
         Calcul::Surfaces => chemins.surface("pial", Some(h)).exists(),
         Calcul::Maillage => chemins.maillage(h).exists(),
-        Calcul::Simulation => chemins.simulations().join("run-guioxide").join("status.json").exists(),
+        Calcul::Simulation => simulation_faite(&chemins.simulations(), h),
     }
+}
+
+/// Label du run de simulation lancé d'ici : un par hémisphère (`guioxideL`, `guioxideR`). Le dossier
+/// `run-<label>` de gyroxide ne porte pas l'hémisphère : avec un label commun, le second hémisphère écrasait
+/// `status.json` et `sequence.tsv` du premier.
+fn label_simulation(hemi: &str) -> String {
+    format!("guioxide{hemi}")
+}
+
+/// Vrai si la simulation de cet hémisphère est finie : `status.json` du run à l'état `done` (un fichier présent
+/// ne suffit pas : il reste `running` ou `failed` après un arrêt ou un échec). L'ancien dossier commun
+/// `run-guioxide` compte encore s'il est fini et contient des surfaces de cet hémisphère.
+fn simulation_faite(simulations: &Path, hemi: &str) -> bool {
+    let fini = |run: &Path| {
+        guioxide_data::lire_etat_run(&run.join("status.json")).is_ok_and(|s| s.state == guioxide_data::State::Done)
+    };
+    let ancien = simulations.join("run-guioxide");
+    let marque = format!("_hemi-{hemi}_");
+    fini(&simulations.join(format!("run-{}", label_simulation(hemi))))
+        || (fini(&ancien)
+            && std::fs::read_dir(&ancien)
+                .is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().contains(&marque))))
 }
 
 fn code_hemi(h: Hemisphere) -> &'static str {
@@ -1260,6 +1282,47 @@ pub fn seance(jeu: &guioxide_bids::JeuBids, sujet: usize, session: usize, sortie
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une simulation n'est faite que si son `status.json` dit `done`, et chaque hémisphère a son run.
+    #[test]
+    fn simulation_faite_par_hemisphere_et_par_etat() {
+        let t = std::env::temp_dir().join(format!("guioxide-simulation-faite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let ecrire = |run: &str, nom: &str, texte: &str| {
+            std::fs::create_dir_all(t.join(run)).unwrap();
+            std::fs::write(t.join(run).join(nom), texte).unwrap();
+        };
+        assert_eq!(
+            (label_simulation("L"), label_simulation("R")),
+            ("guioxideL".into(), "guioxideR".into())
+        );
+        assert!(!simulation_faite(&t, "L"));
+        for etat in ["running", "failed"] {
+            ecrire(
+                "run-guioxideL",
+                "status.json",
+                &format!(r#"{{"state": "{etat}", "step": 10}}"#),
+            );
+            assert!(!simulation_faite(&t, "L"), "{etat}");
+        }
+        ecrire("run-guioxideL", "status.json", "{ tronque");
+        assert!(!simulation_faite(&t, "L"));
+        ecrire("run-guioxideL", "status.json", r#"{"state": "done"}"#);
+        assert!(simulation_faite(&t, "L"));
+        assert!(!simulation_faite(&t, "R"));
+        // ancien dossier commun : compté pour l'hémisphère dont il contient les surfaces, s'il est fini
+        ecrire("run-guioxide", "status.json", r#"{"state": "done"}"#);
+        assert!(!simulation_faite(&t, "R"));
+        ecrire(
+            "run-guioxide",
+            "sub-01_ses-01_hemi-R_desc-sim_step-0000000_pial.surf.gii",
+            "",
+        );
+        assert!(simulation_faite(&t, "R"));
+        ecrire("run-guioxide", "status.json", r#"{"state": "running"}"#);
+        assert!(!simulation_faite(&t, "R"));
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 
     #[test]
     fn durees_lisibles() {
