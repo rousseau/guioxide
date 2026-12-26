@@ -1,6 +1,6 @@
 //! Onglet 3 · Surfaces : maillages de surfoxide, contours dans trois coupes, vue 3D colorée par un champ par sommet
 //! (relief de la profondeur sulcale en ombre et en courbes de niveau, entaille qui montre le volume) ou par les puits
-//! sulcaux et leurs bassins, contrôle des maillages.
+//! sulcaux et leurs bassins ou par les lobes, contrôle des maillages.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -43,6 +43,8 @@ pub(crate) enum Coloration {
     Epaisseur,
     /// Puits sulcaux (`surfx pits`) en noir, chaque bassin d'une couleur, paroi médiale en gris.
     Puits,
+    /// Régions corticales (`surfx regions`) : les six lobes de multi-BOUNTI-43, paroi médiale en gris.
+    Regions,
 }
 
 impl Coloration {
@@ -53,7 +55,7 @@ impl Coloration {
             Coloration::Courbure => Some(("curv", true)),
             Coloration::Profondeur => Some(("sulc", true)),
             Coloration::Epaisseur => Some(("thickness", false)),
-            Coloration::Puits => None,
+            Coloration::Puits | Coloration::Regions => None,
         }
     }
 
@@ -64,6 +66,7 @@ impl Coloration {
             Coloration::Profondeur => "profondeur sulcale",
             Coloration::Epaisseur => "épaisseur (mm)",
             Coloration::Puits => "puits sulcaux et bassins",
+            Coloration::Regions => "lobes (multi-BOUNTI)",
         }
     }
 }
@@ -110,6 +113,31 @@ fn colorer_puits(m: &Maillage, puits: &Puits) -> Vec<[u8; 3]> {
         }
     }
     couleurs
+}
+
+/// Fichier des régions corticales (`<prefixe>_hemi-X_desc-multibounti43_regions.shape.gii`, `surfx regions` ou
+/// `surfx run --regions`) : label multi-BOUNTI-43 du lobe par sommet, 0 hors du cortex.
+const FICHIER_REGIONS: &str = "desc-multibounti43_regions";
+
+/// Lobes corticaux de multi-BOUNTI-43 (labels 1 à 12 : impair à droite, pair à gauche) : nom et couleur, la même
+/// pour les deux hémisphères.
+const LOBES: [(&str, [u8; 3]); 6] = [
+    ("frontal", [0xE0, 0x7B, 0x5A]),
+    ("pariétal", [0x5B, 0x9B, 0xD5]),
+    ("occipital", [0x9C, 0x6A, 0xC4]),
+    ("insula", [0xE8, 0xC1, 0x4F]),
+    ("temporal", [0x6B, 0xB5, 0x6E]),
+    ("cingulaire", [0xD8, 0x6F, 0xA8]),
+];
+
+/// Couleur du label multi-BOUNTI-43 `l` d'un sommet : celle de son lobe, gris hors du cortex ou label inconnu.
+fn couleur_lobe(l: f32) -> [u8; 3] {
+    let l = l.round() as i32;
+    if (1..=12).contains(&l) {
+        LOBES[((l - 1) / 2) as usize].1
+    } else {
+        COULEUR_EXCLU
+    }
 }
 
 /// Champ de la profondeur sulcale, qui porte le relief (ombre et courbes de niveau).
@@ -246,6 +274,14 @@ impl Surfaces {
         } else {
             BTreeMap::new()
         };
+        let regions: BTreeMap<Option<&str>, Statut<Vec<f32>>> = if self.coloration == Coloration::Regions {
+            HEMISPHERES
+                .iter()
+                .map(|h| (*h, base.champ(&chemins.champ(FICHIER_REGIONS, *h))))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let avec_relief = self.ombre || self.niveaux;
         let profondeurs: BTreeMap<Option<&str>, Statut<Vec<f32>>> = if avec_relief {
             HEMISPHERES
@@ -294,7 +330,20 @@ impl Surfaces {
                 .get(&ligne.hemi)
                 .and_then(Statut::pret)
                 .filter(|p| p.bassins.len() == m.sommets.len());
+            let regions_ligne = regions
+                .get(&ligne.hemi)
+                .and_then(Statut::pret)
+                .filter(|r| r.len() == m.sommets.len());
             let couleurs = match (champ, self.coloration.champ()) {
+                _ if regions_ligne.is_some() => {
+                    let r = regions_ligne.expect("vérifié");
+                    let cle = (id, Arc::as_ptr(r) as usize);
+                    self.couleurs
+                        .entry(cle)
+                        .or_insert_with(|| (Arc::new(r.iter().map(|&l| couleur_lobe(l)).collect()), (0.0, 0.0)))
+                        .0
+                        .clone()
+                }
                 _ if puits_ligne.is_some() => {
                     let p = puits_ligne.expect("vérifié");
                     let cle = (id, Arc::as_ptr(p) as usize);
@@ -422,6 +471,7 @@ impl Surfaces {
                         Coloration::Profondeur,
                         Coloration::Epaisseur,
                         Coloration::Puits,
+                        Coloration::Regions,
                     ] {
                         ui.radio_value(&mut self.coloration, c, c.libelle());
                     }
@@ -440,6 +490,28 @@ impl Surfaces {
                         }
                         ui.label(
                             RichText::new("puits en noir, un bassin par couleur, paroi médiale en gris")
+                                .small()
+                                .color(theme::TEXTE_SECONDAIRE),
+                        );
+                    }
+                    if self.coloration == Coloration::Regions {
+                        for (hemi, statut) in &regions {
+                            if !matches!(statut, Statut::Absent) || hemi.is_some() {
+                                ui.horizontal(|ui| {
+                                    icone_statut(ui, statut);
+                                    ui.label(RichText::new(format!("lobes · {}", libelle_hemi(*hemi))).small());
+                                });
+                            }
+                        }
+                        for (nom, [r, g, b]) in LOBES {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                                ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(r, g, b));
+                                ui.label(RichText::new(nom).small());
+                            });
+                        }
+                        ui.label(
+                            RichText::new("paroi médiale en gris")
                                 .small()
                                 .color(theme::TEXTE_SECONDAIRE),
                         );
@@ -806,6 +878,17 @@ mod tests {
             // Inversé : l'autre côté est gardé.
             assert_ne!(plan.garde(avant), plan_au_curseur(axe, curseur, true).garde(avant));
         }
+    }
+
+    #[test]
+    fn lobes_identiques_des_deux_cotes() {
+        assert_eq!(couleur_lobe(1.0), couleur_lobe(2.0));
+        assert_eq!(couleur_lobe(9.0), LOBES[4].1);
+        assert_ne!(couleur_lobe(1.0), couleur_lobe(3.0));
+        assert_eq!(couleur_lobe(0.0), COULEUR_EXCLU);
+        assert_eq!(couleur_lobe(13.0), COULEUR_EXCLU);
+        let distinctes: std::collections::BTreeSet<[u8; 3]> = LOBES.iter().map(|l| l.1).collect();
+        assert_eq!(distinctes.len(), 6);
     }
 
     #[test]
