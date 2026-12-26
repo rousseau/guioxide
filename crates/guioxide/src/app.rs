@@ -1508,6 +1508,8 @@ fn etapes(
     etats: &[EtatEtape],
     contexte: Option<&Contexte>,
 ) {
+    // Espaces resserrés entre les étapes : la barre entière, onglets d'ensemble compris, tient dans 1 400 pixels.
+    ui.spacing_mut().item_spacing.x = 4.0;
     ui.selectable_value(onglet, Onglet::Ouverture, "Séances")
         .on_hover_text("jeu ouvert, choix de la séance et de la sortie");
     for (n, etape) in profil.etapes_de(espace) {
@@ -1549,12 +1551,12 @@ fn etapes(
                 });
             });
     }
-    if espace == Espace::Examiner
-        && profil
+    if espace == Espace::Examiner {
+        // Onglets d'ensemble, à la taille des autres : toujours montrés dans Examiner, grisés avec la raison quand le
+        // profil n'a pas d'étape Surfaces. Boutons serrés : les trois tiennent dans une fenêtre de 1 400 pixels.
+        let avec_surfaces = profil
             .etapes_de(espace)
-            .any(|(_, e)| e.vue.etape_bids() == Some(Etape::Surfaces))
-    {
-        // Petits boutons serrés : les trois tiennent dans une fenêtre de 1 400 pixels.
+            .any(|(_, e)| e.vue.etape_bids() == Some(Etape::Surfaces));
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.spacing_mut().button_padding.x = 4.0;
         ui.separator();
@@ -1575,8 +1577,10 @@ fn etapes(
                 "volumes de la séance sur des courbes de croissance, qualité ; export PDF et TSV",
             ),
         ] {
-            ui.selectable_value(onglet, vue, RichText::new(nom).small())
-                .on_hover_text(aide);
+            ui.add_enabled_ui(avec_surfaces, |ui| ui.selectable_value(onglet, vue, nom))
+                .inner
+                .on_hover_text(aide)
+                .on_disabled_hover_text("ce profil n'a pas d'étape Surfaces");
         }
     }
     if espace == Espace::Simuler {

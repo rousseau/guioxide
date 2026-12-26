@@ -426,12 +426,17 @@ impl EcranOuverture {
             .max_size(480.0)
             .resizable(true)
             .default_size(280.0)
-            .show(ui, |ui| self.panneau_jeu(ui, ouvert, actions));
+            .show(ui, |ui| self.panneau_jeu(ui, ouvert));
         egui::Panel::right("ouverture_sortie")
             .max_size(480.0)
             .resizable(true)
             .default_size(300.0)
-            .show(ui, |ui| self.panneau_sortie(ui, &ouvert.jeu, sortie, actions));
+            .show(ui, |ui| {
+                self.panneau_sortie(ui, &ouvert.jeu, sortie, actions);
+                ui.add_space(12.0);
+                ui.separator();
+                panneau_ajouts(ui, ouvert, selection.and_then(|i| ouvert.lignes.get(i)), actions);
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             egui::Panel::bottom("ouverture_action")
                 .show_separator_line(false)
@@ -443,7 +448,11 @@ impl EcranOuverture {
                             Some(l) => format!("Ouvrir {} →", ouvert.libelle(l)),
                             None => "Choisir une séance".to_owned(),
                         };
-                        if ui.add_enabled(ligne.is_some(), egui::Button::new(texte)).clicked() {
+                        if ui
+                            .add_enabled(ligne.is_some(), egui::Button::new(texte))
+                            .on_hover_text("ou double-clic sur la ligne")
+                            .clicked()
+                        {
                             actions.push(Action::OuvrirSession);
                         }
                     });
@@ -452,7 +461,8 @@ impl EcranOuverture {
         });
     }
 
-    fn panneau_jeu(&mut self, ui: &mut Ui, ouvert: &JeuOuvert, actions: &mut Vec<Action>) {
+    /// Le jeu, rien d'autre : nom, chemin, taille, dérivées, avertissements.
+    fn panneau_jeu(&mut self, ui: &mut Ui, ouvert: &JeuOuvert) {
         let jeu = &ouvert.jeu;
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading(&jeu.nom);
@@ -463,17 +473,13 @@ impl EcranOuverture {
                     .color(theme::TEXTE_SECONDAIRE),
             );
             ui.add_space(6.0);
-            egui::Grid::new("infos_jeu").num_columns(2).show(ui, |ui| {
-                ui.label("BIDS");
-                ui.label(jeu.version_bids.as_deref().unwrap_or("version non indiquée"));
-                ui.end_row();
-                ui.label("Sujets");
-                ui.label(jeu.sujets.len().to_string());
-                ui.end_row();
-                ui.label("Séances");
-                ui.label(jeu.nb_sessions().to_string());
-                ui.end_row();
-            });
+            let pluriel = |n: usize, mot: &str| format!("{n} {mot}{}", if n > 1 { "s" } else { "" });
+            ui.label(format!(
+                "BIDS {} · {} · {}",
+                jeu.version_bids.as_deref().unwrap_or("version non indiquée"),
+                pluriel(jeu.sujets.len(), "sujet"),
+                pluriel(jeu.nb_sessions(), "séance"),
+            ));
             ui.add_space(8.0);
             ui.strong("Dérivées de l'étude");
             if jeu.derivees.is_empty() {
@@ -488,23 +494,6 @@ impl EcranOuverture {
                     );
                 });
             }
-            ui.add_space(8.0);
-            ui.strong(if ouvert.libre {
-                "Fichiers du jeu libre"
-            } else {
-                "Fichiers ajoutés à la séance choisie"
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Ajouter des fichiers…").clicked() {
-                    actions.push(Action::AjouterFichiers);
-                }
-                if ui.button("Ajouter un dossier…").clicked() {
-                    actions.push(Action::AjouterDossiers);
-                }
-                if ui.button("Voir la liste").clicked() {
-                    actions.push(Action::VoirAjouts);
-                }
-            });
             if !jeu.avertissements.is_empty() {
                 ui.add_space(8.0);
                 ui.strong(format!("Avertissements ({})", jeu.avertissements.len()));
@@ -512,23 +501,11 @@ impl EcranOuverture {
                     ui.label(RichText::new(format!("⚠ {a}")).color(theme::ACCENT));
                 }
             }
-            ui.add_space(8.0);
-            ui.separator();
-            ui.strong("Filtres");
-            egui::ComboBox::from_label("Contraste")
-                .selected_text(self.contraste.as_deref().unwrap_or("tous"))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.contraste, None, "tous");
-                    for c in jeu.contrastes() {
-                        ui.selectable_value(&mut self.contraste, Some(c.to_owned()), c);
-                    }
-                });
-            ui.checkbox(&mut self.non_termine_seulement, "Non terminé seulement");
         });
     }
 
     fn panneau_sortie(&mut self, ui: &mut Ui, jeu: &JeuBids, sortie: &Sortie, actions: &mut Vec<Action>) {
-        ui.strong("Répertoire de sortie");
+        ui.strong("Dossier de sortie");
         ui.add_space(4.0);
         if ui.radio(*sortie == Sortie::Etude, "Étude — dérivées BIDS").clicked() && *sortie != Sortie::Etude {
             actions.push(Action::ChangerSortie(Sortie::Etude));
@@ -575,11 +552,24 @@ impl EcranOuverture {
         });
         if libre {
             ui.label(
-                RichText::new("Les états du tableau sont ceux de ce répertoire, pas de l'étude.")
+                RichText::new("Les états du tableau sont ceux de ce dossier, pas de l'étude.")
                     .small()
                     .color(theme::TEXTE_SECONDAIRE),
             );
         }
+    }
+
+    /// Filtres du tableau, sur la ligne de la recherche.
+    fn filtres(&mut self, ui: &mut Ui, jeu: &JeuBids) {
+        egui::ComboBox::from_id_salt("ouverture_contraste")
+            .selected_text(format!("Contraste : {}", self.contraste.as_deref().unwrap_or("tous")))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.contraste, None, "tous");
+                for c in jeu.contrastes() {
+                    ui.selectable_value(&mut self.contraste, Some(c.to_owned()), c);
+                }
+            });
+        ui.checkbox(&mut self.non_termine_seulement, "Non terminé seulement");
     }
 
     fn lignes_visibles(&self, ouvert: &JeuOuvert) -> Vec<usize> {
@@ -617,11 +607,12 @@ impl EcranOuverture {
     fn tableau(&mut self, ui: &mut Ui, ouvert: &JeuOuvert, selection: &mut Option<usize>, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.recherche).hint_text("Rechercher un sujet ou une séance"));
+            self.filtres(ui, &ouvert.jeu);
         });
         ui.add_space(4.0);
         let visibles = self.lignes_visibles(ouvert);
         let hauteur = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
-        // Une colonne par étape du profil (numéro, nom au survol).
+        // Une colonne par étape du profil : son nom, abrégé s'il est long (nom entier et numéro au survol).
         let etapes_bids: Vec<Etape> = ouvert.profil.etapes.iter().filter_map(|e| e.vue.etape_bids()).collect();
         let etapes: Vec<(usize, &str)> = ouvert
             .profil
@@ -642,7 +633,7 @@ impl EcranOuverture {
             .column(Column::initial(200.0).at_least(120.0))
             .column(Column::initial(80.0))
             .column(Column::initial(120.0))
-            .columns(Column::exact(32.0), etapes.len())
+            .columns(Column::auto().at_least(32.0), etapes.len())
             .column(Column::initial(110.0))
             .column(Column::remainder())
             .header(hauteur, |mut entete| {
@@ -660,7 +651,7 @@ impl EcranOuverture {
                 });
                 for (n, nom) in &etapes {
                     entete.col(|ui| {
-                        ui.strong(n.to_string()).on_hover_text(*nom);
+                        ui.strong(nom_court(nom)).on_hover_text(format!("étape {n} · {nom}"));
                     });
                 }
                 entete.col(|ui| {
@@ -719,6 +710,46 @@ impl EcranOuverture {
 }
 
 /// Avis de l'opérateur pour les étapes du profil : ✓ validé, ? à revoir, ✗ rejeté, · non évalué.
+/// Fichiers ajoutés à la main à la séance choisie (ou au jeu libre) : sous le dossier de sortie, avec le nom de la
+/// séance, pour que l'on sache à quoi ils s'ajoutent.
+fn panneau_ajouts(ui: &mut Ui, ouvert: &JeuOuvert, ligne: Option<&Ligne>, actions: &mut Vec<Action>) {
+    ui.strong(match (ouvert.libre, ligne) {
+        (true, _) => "Fichiers du jeu libre".to_owned(),
+        (false, Some(l)) => format!("Fichiers ajoutés à {}", ouvert.libelle(l)),
+        (false, None) => "Fichiers ajoutés".to_owned(),
+    });
+    let n = ligne.map_or(0, |l| l.ajouts.fichiers.len());
+    ui.label(
+        RichText::new(match (ligne, n) {
+            (None, _) if !ouvert.libre => "choisir une séance".to_owned(),
+            (_, 0) => "aucun".to_owned(),
+            (_, 1) => "1 fichier".to_owned(),
+            (_, n) => format!("{n} fichiers"),
+        })
+        .color(theme::TEXTE_SECONDAIRE),
+    );
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Ajouter des fichiers…").clicked() {
+            actions.push(Action::AjouterFichiers);
+        }
+        if ui.button("Ajouter un dossier…").clicked() {
+            actions.push(Action::AjouterDossiers);
+        }
+        if n > 0 && ui.button("Voir la liste").clicked() {
+            actions.push(Action::VoirAjouts);
+        }
+    });
+}
+
+/// Nom d'étape en tête de colonne : entier jusqu'à 10 lettres, sinon ses 8 premières et un point.
+fn nom_court(nom: &str) -> String {
+    if nom.chars().count() <= 10 {
+        nom.to_owned()
+    } else {
+        format!("{}.", nom.chars().take(8).collect::<String>())
+    }
+}
+
 fn avis_session(ui: &mut Ui, qc: &Qc, etapes: &[Etape]) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -782,6 +813,14 @@ pub fn chemin_recent(jeu: &JeuBids) -> &Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noms_d_etapes_en_tete_de_colonne() {
+        assert_eq!(nom_court("Examen"), "Examen");
+        assert_eq!(nom_court("Simulation"), "Simulation");
+        assert_eq!(nom_court("Reconstruction"), "Reconstr.");
+        assert_eq!(nom_court("Super-résolution"), "Super-ré.");
+    }
 
     #[test]
     fn recents_sans_doublon_et_bornes() {
