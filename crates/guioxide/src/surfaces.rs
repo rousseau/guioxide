@@ -780,11 +780,6 @@ mod tests {
             assert_ne!(plan.garde(avant), plan_au_curseur(axe, curseur, true).garde(avant));
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn bassins_distincts_puits_et_paroi_marques() {
