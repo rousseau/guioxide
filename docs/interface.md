@@ -324,7 +324,7 @@ Les mêmes dans toutes les vues de coupe ; le bouton `?` de chaque vue (en haut 
 | Option + glisser, bouton droit | contraste (horizontal : largeur, vertical : niveau) |
 | Double-clic, `R` | recadrer la vue |
 | `A` | contraste automatique |
-| `F` | agrandir la vue survolée (vues triplanaires) ou revenir aux trois vues |
+| `F` | agrandir la vue survolée (vues triplanaires, vue 3D de l'onglet Surfaces) ou revenir à la disposition de départ |
 | `O` | montrer ou cacher la superposition (masque, segmentation) |
 | `C` | superposition pleine ou en contour |
 | Glisser en 3D | rotation ; Maj + glisser : translation |
