@@ -232,7 +232,15 @@ impl Application {
         match &chemins[..] {
             [un] if guioxide_data::est_benchmark(un) => self.ouvrir_benchmark(un),
             [un] if ouvrable(un) => self.ouvrir(ctx, un.clone(), Sortie::Etude),
-            _ => self.jeu_libre(Ajouts::default(), &chemins),
+            _ => {
+                let sans_description = match &chemins[..] {
+                    [un] => jeu_sans_description(un),
+                    _ => None,
+                };
+                self.jeu_libre(Ajouts::default(), &chemins);
+                // Après l'ouverture, qui efface l'erreur précédente.
+                self.erreur = sans_description;
+            }
         }
     }
 
@@ -1132,6 +1140,9 @@ impl Application {
         let seances: Vec<_> = seances.into_iter().map(|(_, s)| s).collect();
         let derivees = self.sortie.derivees(&ouvert.jeu);
         self.visualisation.suivre(&derivees, i);
+        // Rang de la séance ouverte parmi celles du sujet, triées par âge.
+        let prefixe = ouvert.chemins(ligne, &self.sortie).prefixe().to_owned();
+        let ouverte = seances.iter().position(|s| s.chemins.prefixe() == prefixe).unwrap_or(0);
         match ecran {
             EcranSujet::Tableau => self.visualisation.tableau(
                 ui,
@@ -1142,11 +1153,10 @@ impl Application {
             ),
             EcranSujet::Esquisses => {
                 self.visualisation
-                    .esquisses(ui, &seances, self.rendu.as_ref(), &mut self.curseur);
+                    .esquisses(ui, &seances, ouverte, self.rendu.as_ref(), &mut self.curseur);
             }
             EcranSujet::Fiche => {
-                let prefixe = ouvert.chemins(ligne, &self.sortie).prefixe().to_owned();
-                let choisie = seances.iter().position(|s| s.chemins.prefixe() == prefixe).unwrap_or(0);
+                let choisie = ouverte;
                 let gestationnel = self
                     .profil
                     .age
@@ -1452,6 +1462,27 @@ fn ouvrable(chemin: &std::path::Path) -> bool {
         || (chemin.is_dir() && guioxide_bids::trouver_racine(chemin).is_ok())
 }
 
+/// Un dossier rangé comme un jeu BIDS (`sub-*`, `derivatives/`, `sourcedata/`) mais sans `dataset_description.json` :
+/// ce qu'il faut dire à l'utilisateur, car il s'ouvre comme un jeu libre vide.
+fn jeu_sans_description(chemin: &std::path::Path) -> Option<String> {
+    if !chemin.is_dir() || ouvrable(chemin) {
+        return None;
+    }
+    let range_en_bids = std::fs::read_dir(chemin).ok()?.flatten().any(|e| {
+        let nom = e.file_name();
+        let nom = nom.to_string_lossy();
+        e.path().is_dir() && (nom.starts_with("sub-") || nom == "derivatives" || nom == "sourcedata")
+    });
+    range_en_bids.then(|| {
+        format!(
+            "{} est rangé comme un jeu BIDS mais n'a pas de dataset_description.json : il est ouvert comme un jeu \
+             libre vide, sans ses séances. Ajoutez ce fichier à sa racine (ou dans sourcedata/), puis rouvrez le \
+             dossier.",
+            chemin.display()
+        )
+    })
+}
+
 /// Au dépôt d'un dossier : on l'ouvre s'il est un dossier de `medx ulf` ou la racine d'un jeu BIDS (ou d'un bucket),
 /// ou, sans séance choisie, s'il est dans un jeu BIDS (`sub-*`, `ses-*`) ; sinon (sortie d'un outil…) on l'ajoute.
 fn a_ouvrir_au_depot(chemin: &std::path::Path, seance_choisie: bool) -> bool {
@@ -1556,5 +1587,27 @@ fn etapes(
         ui.separator();
         ui.selectable_value(onglet, Onglet::Benchmark, "Benchmark")
             .on_hover_text("jeux du benchmark de gyroxide côte à côte (atlas dHCP, CRL, macaque, furet…)");
+    }
+}
+
+#[cfg(test)]
+mod tests_jeu_sans_description {
+    use super::jeu_sans_description;
+
+    #[test]
+    fn un_dossier_range_en_bids_sans_description_est_signale() {
+        let racine = std::env::temp_dir().join(format!("guioxide-sans-description-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&racine);
+        std::fs::create_dir_all(racine.join("derivatives/surfx-surfaces/sub-01")).unwrap();
+        let message = jeu_sans_description(&racine).expect("dossier signalé");
+        assert!(message.contains("dataset_description.json"));
+        // Avec la description, le dossier s'ouvre comme un jeu : plus rien à signaler.
+        std::fs::write(
+            racine.join("dataset_description.json"),
+            r#"{"Name":"x","BIDSVersion":"1.10.0"}"#,
+        )
+        .unwrap();
+        assert!(jeu_sans_description(&racine).is_none());
+        std::fs::remove_dir_all(&racine).unwrap();
     }
 }

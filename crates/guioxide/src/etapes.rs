@@ -552,9 +552,11 @@ impl Visualisation {
         &mut self,
         ui: &mut Ui,
         seances: &[crate::tableau::SeanceTableau],
+        ouverte: usize,
         rendu: Option<&egui_wgpu::RenderState>,
         curseur: &mut PointMonde,
     ) {
+        self.esquisses.suivre(ouverte);
         self.esquisses.ui(ui, &mut self.base, seances, rendu, curseur);
     }
 
