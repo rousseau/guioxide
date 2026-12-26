@@ -216,7 +216,13 @@ fn qualite(chemins: &CheminsSession) -> Constats {
 }
 
 fn nombre(x: f64, decimales: usize) -> String {
-    format!("{x:.decimales$}").replace('.', ",").replace('-', "−")
+    let texte = format!("{x:.decimales$}").replace('.', ",");
+    match texte.strip_prefix('-') {
+        // « −0,0 » s'écrit « 0,0 ».
+        Some(valeur) if valeur.contains(|c: char| ('1'..='9').contains(&c)) => format!("−{valeur}"),
+        Some(valeur) => valeur.to_owned(),
+        None => texte,
+    }
 }
 
 /// Volume en cm³ : une décimale, deux sous 1 cm³.
@@ -1127,6 +1133,7 @@ mod tests {
             (cm3(0.123), cm3(42.06), nombre(-0.62, 1)),
             ("0,12".into(), "42,1".into(), "−0,6".into())
         );
+        assert_eq!(nombre(-0.04, 1), "0,0");
     }
 
     #[test]

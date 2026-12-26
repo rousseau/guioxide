@@ -19,7 +19,7 @@
 //!   `medx ulf` prend toujours le profil `ulf` ;
 //! - `--onglet` : ouvre directement une étape du profil (fœtal : 1 Examen … 4 Simulation ; ULF : 1 Acquisition,
 //!   2 Super-résolution) ;
-//! - `--session` : choisit la session dont le libellé contient ce texte (`sub-01 / ses-02`), la première sinon ;
+//! - `--session` : choisit la session dont le libellé (`sub-01 / ses-02`) ou le préfixe BIDS (`sub-01_ses-02`) contient ce texte ;
 //! - `--capture` : enregistre la fenêtre en PNG une fois les données affichées, puis quitte (erreur après 5 min si
 //!   la fenêtre ne se redessine pas : écran verrouillé, fenêtre masquée).
 
