@@ -97,7 +97,7 @@ Une barre de revue au-dessus de l'écran de l'étape (le même que dans Examiner
 - **Barre de pied** : provenance — outil et version (lus dans `dataset_description.json` de
   la dérivée), chemin des dérivées affichées, calcul en cours et temps restant ; « Journal » ouvre en tiroir, au bas de
   la fenêtre, la sortie de l'outil de chaque étape lancée.
-- **Panneaux latéraux** de largeur réglable (jusqu'à 480 px), sans repli : la fenêtre accepte 900 × 600, mais
+- **Panneaux latéraux** de largeur réglable (jusqu'à 340 à 480 px selon l'écran), sans repli : la fenêtre accepte 900 × 600, mais
   les écrans à deux panneaux sont faits pour 1400 px de large ou plus. Le repli en tiroirs sous ~1100 px, prévu à
   la conception, n'est pas codé.
 - **Raccourcis** : la touche `?` (ou le bouton « ? » de l'en-tête) ouvre la liste des touches et des gestes :
