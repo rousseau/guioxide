@@ -364,8 +364,14 @@ impl VueCoupe {
         if let Some((niveau, largeur)) = fenetre {
             bas_droite = format!("N {}  L {}  ·  {bas_droite}", nombre(niveau), nombre(largeur));
         }
+        // Vue étroite : contraste et zoom passent au-dessus de la position de coupe, pour ne pas la recouvrir.
+        let y_droite = if rect.width() < LARGEUR_UNE_LIGNE {
+            y
+        } else {
+            rect.bottom() - m
+        };
         ecrire_petit(
-            Pos2::new(rect.right() - m, rect.bottom() - m),
+            Pos2::new(rect.right() - m, y_droite),
             egui::Align2::RIGHT_BOTTOM,
             bas_droite,
         );
@@ -592,6 +598,10 @@ fn ancrer(plan: Plan, centre: [f64; 3], curseur: [f64; 3]) -> Plan {
 const SEUIL_MOLETTE: f32 = 20.0;
 
 /// Gestes et touches des vues de coupe (bouton « ? » de la vue, fenêtre « Raccourcis ») : (geste, effet).
+/// Largeur (points) sous laquelle la position de coupe (à gauche) et le contraste (à droite) ne tiennent plus sur la
+/// même ligne en bas d'une vue.
+const LARGEUR_UNE_LIGNE: f32 = 340.0;
+
 pub const GESTES: [(&str, &str); 10] = [
     ("clic, glisser", "placer le curseur"),
     ("molette, ↑ ↓", "coupe suivante, précédente"),
