@@ -132,6 +132,8 @@ Convention de nommage des surfaces : celle des dérivées BIDS de surface (style
 | `…_hemi-{L,R}_register.json` | rapport du recalage : semaine, fils de newMSM (`newmsm_threads`, 1 par défaut : seul réglage reproductible au bit, et sur une même machine), retournements, corrélations | **existant** (surfoxide `a6d0347`), facultatif |
 | `…_hemi-{L,R}_pits.shape.gii` | puits sulcaux (Auzias et al. 2015) de la blanche : champ `pits` (1 au puits), champ `basins` (numéro du bassin, du plus profond au moins profond ; `-1` sur la paroi médiale, exclue) ; réglages fœtaux (aire minimale 0,4 % de la surface), `surfx run --pits` ; affiché par l'onglet Surfaces (coloration « puits sulcaux et bassins ») | **existant** (surfoxide `a6d0347`), facultatif |
 | `…_hemi-{L,R}_pits.json` | puits : position, profondeur (DPF* de `slam`), aire du bassin, réglages | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_desc-multibounti43_regions.shape.gii` | régions corticales de la blanche : champ `regions`, label du lobe de multi-BOUNTI-43 (1 à 12 : frontal, pariétal, occipital, insula, temporal, cingulaire ; impair à droite, pair à gauche ; `0` sur la paroi médiale, exclue) projeté le long de la normale ; `surfx run --regions` ; affiché par l'onglet Surfaces (coloration « lobes ») | **existant** (surfoxide `ada6f13`), facultatif |
+| `…_hemi-{L,R}_desc-multibounti43_regions.json` | régions : sommets étiquetés directement ou par voisinage, aire (mm²) et part de chaque lobe | **existant** (surfoxide `ada6f13`), facultatif |
 
 `hemi-` peut être omis si la surface couvre les deux hémisphères. GIfTI : intent
 `NIFTI_INTENT_POINTSET` en `float32` pour les sommets, `NIFTI_INTENT_TRIANGLE` en `int32` pour
