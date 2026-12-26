@@ -27,6 +27,8 @@ use crate::{palettes, theme};
 const CHAMP: f32 = 30.0 * std::f32::consts::PI / 180.0;
 const ECHANTILLONS: u32 = 4;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Format sous lequel egui lit la texture rendue (`Renderer::register_native_texture` exige `Rgba8Unorm`).
+const FORMAT_EGUI: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Profondeur et pochoir : le pochoir sert à borner les faces de l'entaille à l'intérieur des maillages.
 const PROFONDEUR: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
@@ -271,6 +273,10 @@ struct Cible {
     couleur: wgpu::TextureView,
     resolue: wgpu::Texture,
     vue_resolue: wgpu::TextureView,
+    /// La même texture vue sans conversion sRGB, comme egui l'attend (`Rgba8Unorm`) : le rendu se fait en lumière
+    /// linéaire dans une cible sRGB, egui doit lire les octets encodés tels quels, sinon il affiche des valeurs
+    /// linéaires comme si elles étaient encodées (couleurs trop sombres et trop saturées).
+    vue_egui: wgpu::TextureView,
     profondeur: wgpu::TextureView,
 }
 
@@ -481,8 +487,8 @@ impl Vue3d {
             let filtre = wgpu::FilterMode::Linear;
             match self.texture {
                 Some(_) if ancienne == Some(cible.taille) => {}
-                Some(id) => rendu.update_egui_texture_from_wgpu_texture(&rs.device, &cible.vue_resolue, filtre, id),
-                None => self.texture = Some(rendu.register_native_texture(&rs.device, &cible.vue_resolue, filtre)),
+                Some(id) => rendu.update_egui_texture_from_wgpu_texture(&rs.device, &cible.vue_egui, filtre, id),
+                None => self.texture = Some(rendu.register_native_texture(&rs.device, &cible.vue_egui, filtre)),
             }
         }
         if let Some(id) = self.texture {
@@ -1069,7 +1075,7 @@ impl Gpu {
         if self.cible.as_ref().is_some_and(|c| c.taille == taille) {
             return;
         }
-        let texture = |format, echantillons, usage| {
+        let texture = |format, echantillons, usage, vues: &[wgpu::TextureFormat]| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("vue3d"),
                 size: wgpu::Extent3d {
@@ -1082,20 +1088,25 @@ impl Gpu {
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage,
-                view_formats: &[],
+                view_formats: vues,
             })
         };
         let attache = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let usages = attache | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let couleur = texture(FORMAT, ECHANTILLONS, attache).create_view(&Default::default());
-        let resolue = texture(FORMAT, 1, usages);
+        let couleur = texture(FORMAT, ECHANTILLONS, attache, &[]).create_view(&Default::default());
+        let resolue = texture(FORMAT, 1, usages, &[FORMAT_EGUI]);
         let vue_resolue = resolue.create_view(&Default::default());
-        let profondeur = texture(PROFONDEUR, ECHANTILLONS, attache).create_view(&Default::default());
+        let vue_egui = resolue.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(FORMAT_EGUI),
+            ..Default::default()
+        });
+        let profondeur = texture(PROFONDEUR, ECHANTILLONS, attache, &[]).create_view(&Default::default());
         self.cible = Some(Cible {
             taille,
             couleur,
             resolue,
             vue_resolue,
+            vue_egui,
             profondeur,
         });
     }
