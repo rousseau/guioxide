@@ -369,6 +369,9 @@ pub struct Vue3d {
     pub entaille: Option<Entaille>,
     /// Légende du champ affiché, en bas à droite.
     pub legende: Option<Legende>,
+    /// Touche `F` pressée, souris sur la vue, pendant le dernier affichage : l'écran qui a d'autres vues à côté
+    /// agrandit celle-ci ou revient à sa disposition, comme pour une vue en coupe.
+    pub demande_agrandir: bool,
     /// Dernier cadrage automatique : aspect de l'image, maillages cadrés et caméra obtenue. Tant que la caméra lui est
     /// égale (ni glissée, ni zoomée, ni tournée vers une vue prédéfinie), elle est recadrée quand l'aspect ou les
     /// maillages visibles changent.
@@ -425,6 +428,9 @@ impl Vue3d {
         curseur: &mut PointMonde,
     ) -> Response {
         let reponse = ui.allocate_rect(rect, Sense::click_and_drag());
+        self.demande_agrandir = reponse.hovered()
+            && ui.ctx().memory(|m| m.focused().is_none())
+            && ui.input(|i| i.key_pressed(egui::Key::F) && i.modifiers.is_none());
         let visibles: Vec<&Objet3d> = objets
             .iter()
             .filter(|o| o.visible && !o.maillage.faces.is_empty())
@@ -652,12 +658,13 @@ pub fn barre_de_vues(ui: &mut Ui) -> Option<ActionVue> {
 
 /// Gestes et touches de la vue 3D (fenêtre « Raccourcis ») : (geste, effet). Les mêmes mots que ceux de la vue en coupe
 /// quand le geste est le même.
-pub const GESTES: [(&str, &str); 5] = [
+pub const GESTES: [(&str, &str); 6] = [
     ("glisser", "tourner"),
     ("Maj + glisser, bouton du milieu", "déplacer l'image"),
     ("molette, pincer", "zoom"),
     ("clic", "placer le curseur sur la surface"),
     ("double-clic, R", "recadrer"),
+    ("F", "Surfaces : agrandir la vue 3D, ou revenir aux coupes"),
 ];
 
 /// Glisser : rotation ; Maj + glisser ou bouton du milieu : translation ; molette : distance ; clic : curseur.

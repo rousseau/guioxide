@@ -98,6 +98,8 @@ pub struct Surfaces {
     vue3d: Vue3d,
     /// Surfaces piales en verre (contexte translucide autour de la blanche).
     piale_en_verre: bool,
+    /// Vue 3D seule, sans les trois coupes (touche `F`, souris sur la vue 3D).
+    vue3d_agrandie: bool,
     /// Plan de coupe 3D, qui passe par le curseur : axe (0 sagittal, 1 coronal, 2 axial), sens.
     coupe: Option<usize>,
     coupe_inverse: bool,
@@ -139,6 +141,7 @@ impl Default for Surfaces {
             vues: Orientation::TOUTES.map(|o| VueCoupe::new(TypeVue::Alignee(o))),
             vue3d: Vue3d::default(),
             piale_en_verre: false,
+            vue3d_agrandie: false,
             coupe: None,
             coupe_inverse: false,
             entaille: false,
@@ -400,7 +403,9 @@ impl Surfaces {
             let zone = ui.available_rect_before_wrap();
             let hauteur_coupes = (zone.height() * 0.38).min(zone.width() / 3.0);
             let largeur = (zone.width() - 4.0) / 3.0;
-            if !couches.is_empty() {
+            // Vue 3D agrandie (touche F) : les coupes lui laissent toute la place.
+            let avec_coupes = !couches.is_empty() && !self.vue3d_agrandie;
+            if avec_coupes {
                 for (k, vue) in self.vues.iter_mut().enumerate() {
                     let case = egui::Rect::from_min_size(
                         zone.min + Vec2::new(k as f32 * (largeur + 2.0), 0.0),
@@ -409,10 +414,10 @@ impl Surfaces {
                     vue.ui(ui, case, &mut couches, &contours, curseur);
                 }
             }
-            let haut = if couches.is_empty() {
-                zone.top()
-            } else {
+            let haut = if avec_coupes {
                 zone.top() + hauteur_coupes + 4.0
+            } else {
+                zone.top()
             };
             let barre = egui::Rect::from_min_max(egui::pos2(zone.left(), haut), egui::pos2(zone.right(), haut + 26.0));
             let mut enfant = ui.new_child(egui::UiBuilder::new().max_rect(barre));
@@ -428,6 +433,17 @@ impl Surfaces {
                 );
                 ui.separator();
                 controle_coupe(ui, "surfaces_coupe", &mut self.coupe, None, &mut self.coupe_inverse);
+                if !couches.is_empty() {
+                    ui.separator();
+                    let (texte, aide) = if self.vue3d_agrandie {
+                        ("3 coupes", "revenir aux trois coupes au-dessus de la vue 3D · touche F")
+                    } else {
+                        ("Agrandir", "la vue 3D seule, en grand · touche F, souris sur la vue")
+                    };
+                    if ui.small_button(texte).on_hover_text(aide).clicked() {
+                        self.vue3d_agrandie = !self.vue3d_agrandie;
+                    }
+                }
             });
             self.vue3d.plan = self
                 .coupe
@@ -448,6 +464,9 @@ impl Surfaces {
             match rendu {
                 Some(rs) => {
                     self.vue3d.ui(ui, rect3d, rs, &objets, curseur);
+                    if self.vue3d.demande_agrandir {
+                        self.vue3d_agrandie = !self.vue3d_agrandie;
+                    }
                 }
                 None => {
                     ui.painter().text(
