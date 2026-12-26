@@ -522,17 +522,6 @@ impl Surfaces {
                 );
                 ui.separator();
                 controle_coupe(ui, "surfaces_coupe", &mut self.coupe, None, &mut self.coupe_inverse);
-                if !couches.is_empty() {
-                    ui.separator();
-                    let (texte, aide) = if self.vue3d_agrandie {
-                        ("3 coupes", "revenir aux trois coupes au-dessus de la vue 3D · touche F")
-                    } else {
-                        ("Agrandir", "la vue 3D seule, en grand · touche F, souris sur la vue")
-                    };
-                    if ui.small_button(texte).on_hover_text(aide).clicked() {
-                        self.vue3d_agrandie = !self.vue3d_agrandie;
-                    }
-                }
             });
             self.vue3d.plan = self
                 .coupe
@@ -553,7 +542,26 @@ impl Surfaces {
             match rendu {
                 Some(rs) => {
                     self.vue3d.ui(ui, rect3d, rs, &objets, curseur);
-                    if self.vue3d.demande_agrandir {
+                    let mut basculer = self.vue3d.demande_agrandir;
+                    // Bouton dans le coin de la vue, comme sur une vue en coupe : la barre de vues n'a pas la place.
+                    if !couches.is_empty() {
+                        let (texte, aide) = if self.vue3d_agrandie {
+                            ("3 coupes", "revenir aux trois coupes au-dessus de la vue 3D · touche F")
+                        } else {
+                            ("Agrandir", "la vue 3D seule, en grand · touche F, souris sur la vue")
+                        };
+                        let coin = egui::Rect::from_min_max(
+                            egui::pos2(rect3d.right() - 90.0, rect3d.top() + 6.0),
+                            egui::pos2(rect3d.right() - 6.0, rect3d.top() + 28.0),
+                        );
+                        let mut enfant = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(coin)
+                                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        );
+                        basculer |= enfant.small_button(texte).on_hover_text(aide).clicked();
+                    }
+                    if basculer {
                         self.vue3d_agrandie = !self.vue3d_agrandie;
                     }
                 }
