@@ -460,7 +460,19 @@ impl Application {
                 if !meme_jeu {
                     self.cohorte.oublier();
                     self.selection = match self.session_initiale.take() {
-                        Some(texte) => ouvert.lignes.iter().position(|l| ouvert.libelle(l).contains(&texte)),
+                        Some(texte) => {
+                            // Libellé (`sub-01 / ses-02`) ou préfixe BIDS (`sub-01_ses-02`), celui des fichiers.
+                            let trouvee = ouvert.lignes.iter().position(|l| {
+                                ouvert.libelle(l).contains(&texte)
+                                    || ouvert.chemins(l, &self.sortie).prefixe().contains(&texte)
+                            });
+                            if trouvee.is_none() {
+                                let message = format!("⚠ aucune séance ne correspond à « {texte} »");
+                                eprintln!("{message}");
+                                self.message = Some(message);
+                            }
+                            trouvee
+                        }
                         None if self.onglet_initial.is_some() => (!ouvert.lignes.is_empty()).then_some(0),
                         None => (ouvert.lignes.len() == 1).then_some(0),
                     };
