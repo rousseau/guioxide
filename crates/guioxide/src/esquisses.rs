@@ -123,6 +123,8 @@ pub struct Esquisses {
     hemi: &'static str,
     /// Indice de la séance choisie (opaque dans les anneaux, segmentée dans l'atlas).
     choisie: Option<usize>,
+    /// Séance ouverte dans l'application la dernière fois qu'on l'a suivie (voir [`Esquisses::suivre`]).
+    ouverte: Option<usize>,
     /// Écartement des étiquettes de l'atlas (0 : en place).
     ecartement: f32,
     /// Atlas : étiquettes rangées côte à côte (tissus emboîtés) plutôt qu'écartées du centre (régions).
@@ -142,6 +144,7 @@ impl Default for Esquisses {
             esquisse: Esquisse::Anneaux,
             hemi: "L",
             choisie: None,
+            ouverte: None,
             ecartement: 1.0,
             en_ligne: true,
             vue: Vue3d::default(),
@@ -296,6 +299,15 @@ impl Esquisses {
         }
     }
 
+    /// La séance ouverte dans l'application devient la séance choisie, une fois à chaque changement : le choix fait
+    /// ensuite dans l'onglet tient jusqu'à ce qu'on ouvre une autre séance.
+    pub fn suivre(&mut self, ouverte: usize) {
+        if self.ouverte != Some(ouverte) {
+            self.ouverte = Some(ouverte);
+            self.choisie = Some(ouverte);
+        }
+    }
+
     pub fn ui(
         &mut self,
         ui: &mut Ui,
@@ -443,6 +455,24 @@ fn exporter(s: &SeanceTableau, e: Esquisse, objets: &[Objet3d], noms: &[String])
     std::fs::write(&chemin, guioxide_view::gltf::glb(objets, noms))
         .map_err(|err| format!("{} : {err}", chemin.display()))?;
     Ok(chemin)
+}
+
+#[cfg(test)]
+mod tests_suivi {
+    use super::Esquisses;
+
+    #[test]
+    fn la_seance_ouverte_est_choisie_une_fois() {
+        let mut e = Esquisses::default();
+        e.suivre(7);
+        assert_eq!(e.choisie, Some(7));
+        // Le choix fait dans l'onglet tient tant que la séance ouverte ne change pas.
+        e.choisie = Some(2);
+        e.suivre(7);
+        assert_eq!(e.choisie, Some(2));
+        e.suivre(8);
+        assert_eq!(e.choisie, Some(8));
+    }
 }
 
 #[cfg(test)]
