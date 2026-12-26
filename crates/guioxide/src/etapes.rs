@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use guioxide_bids::{Avis, CheminsSession, Etape, Evaluation, Qc, Session, cle_qc, lister_derivees, maintenant_iso};
 use guioxide_data::{
-    ChampVectoriel, Chargeur, ErreurDonnees, Etat, Maillage, MaillageVolumique, MouvementCoupe, QualiteCoupe, VolumeLu,
-    lire_geometrie, lire_mouvement, lire_qualite,
+    ChampVectoriel, Chargeur, ErreurDonnees, Etat, Maillage, MaillageVolumique, MouvementCoupe, Puits, QualiteCoupe,
+    VolumeLu, lire_geometrie, lire_mouvement, lire_qualite,
 };
 use guioxide_geom::{Affine, PointMonde};
 use guioxide_view::theme;
@@ -158,6 +158,7 @@ pub struct Base {
     volumes: Chargeur<VolumeLu>,
     surfaces: Chargeur<Maillage>,
     champs: Chargeur<Vec<f32>>,
+    puits: Chargeur<Puits>,
     volumiques: Chargeur<MaillageVolumique>,
     vecteurs: Chargeur<Vec<[f32; 3]>>,
     champs_vectoriels: Chargeur<ChampVectoriel>,
@@ -225,6 +226,13 @@ impl Base {
 
     pub fn champ(&mut self, chemin: &Path) -> Statut<Vec<f32>> {
         let s = statut(&mut self.champs, chemin);
+        self.occupe |= matches!(s, Statut::EnCours);
+        s
+    }
+
+    /// Puits sulcaux et bassins d'une surface (`_pits.shape.gii`).
+    pub fn puits(&mut self, chemin: &Path) -> Statut<Puits> {
+        let s = statut(&mut self.puits, chemin);
         self.occupe |= matches!(s, Statut::EnCours);
         s
     }
@@ -425,6 +433,7 @@ impl Visualisation {
                 volumes: Chargeur::volumes(CACHE, reveil(ctx)),
                 surfaces: Chargeur::surfaces(CACHE / 4, reveil(ctx)),
                 champs: Chargeur::champs(CACHE / 16, reveil(ctx)),
+                puits: Chargeur::puits(CACHE / 16, reveil(ctx)),
                 volumiques: Chargeur::volumiques(CACHE / 4, reveil(ctx)),
                 vecteurs: Chargeur::vecteurs(CACHE / 16, reveil(ctx)),
                 champs_vectoriels: Chargeur::champs_vectoriels(CACHE / 4, reveil(ctx)),

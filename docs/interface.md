@@ -205,8 +205,8 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
   côté gardé inversable (l'intérieur ouvert est assombri) ; entaille (le huitième entre le
   curseur et l'œil est retiré ; les trois faces ouvertes montrent le volume reconstruit avec le
   contraste des coupes, et suivent le curseur) ; légende du champ dans la vue ; capture d'écran.
-- **Droite** : coloration (courbure, profondeur sulcale, épaisseur, uni), la barre de couleur
-  étant la légende de la vue 3D ;
+- **Droite** : coloration (courbure, profondeur sulcale, épaisseur, puits sulcaux et bassins, uni), la barre de
+  couleur étant la légende de la vue 3D ;
   relief tiré de `sulc`, quelle que soit la coloration : ombre des sillons et courbes de niveau
   (8 niveaux entre les 2e et 98e centiles ; `sulc` n'est pas en mm) ;
   contrôle du maillage (sommets, faces, caractéristique d'Euler, auto-intersections, aire,

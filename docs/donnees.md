@@ -125,6 +125,13 @@ Convention de nommage des surfaces : celle des dérivées BIDS de surface (style
 | `…_hemi-{L,R}_cortex.shape.gii` | masque du cortex par sommet de la blanche (1 cortex, 0 face médiale : ventricules, noyaux gris) ; lu par `gyroxide mesh` | **existant** (`surfx run --bids`), absent du contrat avant E58 |
 | `…_hemi-{L,R}_report.json` | rapport de contrat de l'hémisphère (détail) | **existant**, facultatif (non requis par `--describe`) |
 | `…_desc-surfqc.tsv` | **le** contrôle des maillages, une ligne par surface : `surface`, `n_vertices`, `n_faces`, `euler`, `self_intersections`, `area_mm2`, `gi`, `mean_dist_to_seg_mm` ; `report.json` reste un détail facultatif (décidé le 20 oct. 2026) | **existant** (surfoxide `dc02bf7`, `surfx run --bids`), lu par `surfoxide_io::surfqc` |
+| `…_hemi-{L,R}_sphere.surf.gii` | sphère conforme relaxée de la blanche (mêmes sommets), `surfx run --sphere` | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_sphere.reg.surf.gii` | sphère recalée par newMSM sur l'atlas fœtal dHCP de la semaine `round(GA)` (21 à 36), `surfx run --register --ga <SA>` | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_desc-atlas.shape.gii` | champs de l'atlas (`sulc`, `curv`) rééchantillonnés sur les sommets du sujet | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_space-dhcpweek{week}.shape.gii` | champs du sujet rééchantillonnés sur les sommets de l'atlas de la semaine `{week}` | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_register.json` | rapport du recalage : semaine, fils de newMSM (`newmsm_threads`, 1 par défaut : seul réglage reproductible au bit, et sur une même machine), retournements, corrélations | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_pits.shape.gii` | puits sulcaux (Auzias et al. 2015) de la blanche : champ `pits` (1 au puits), champ `basins` (numéro du bassin, du plus profond au moins profond ; `-1` sur la paroi médiale, exclue) ; réglages fœtaux (aire minimale 0,4 % de la surface), `surfx run --pits` ; affiché par l'onglet Surfaces (coloration « puits sulcaux et bassins ») | **existant** (surfoxide `a6d0347`), facultatif |
+| `…_hemi-{L,R}_pits.json` | puits : position, profondeur (DPF* de `slam`), aire du bassin, réglages | **existant** (surfoxide `a6d0347`), facultatif |
 
 `hemi-` peut être omis si la surface couvre les deux hémisphères. GIfTI : intent
 `NIFTI_INTENT_POINTSET` en `float32` pour les sommets, `NIFTI_INTENT_TRIANGLE` en `int32` pour
