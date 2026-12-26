@@ -432,7 +432,9 @@ ni jeu de données). Les profils de guioxide (P1, partie B) y relient les sortie
   du contrat de données (en-tête de ce document) que l'outil respecte.
 - **Portée.** Seules les commandes qui ont un mode BIDS (`--bids`, `--participant`) sont décrites : ce sont celles que
   guioxide peut lancer et dont il retrouve les sorties. Les commandes de mise au point ou de mesure (`info`,
-  `simulate`, `eval`, `device`, `compare`…) n'y figurent pas.
+  `simulate`, `eval`, `device`, `compare`…) n'y figurent pas. Exception : `medx ulf` est décrit avec
+  `"bids": {"mode": "none"}` (sortie hors BIDS, un dossier par exécution) ; guioxide le lance sur une séance Spinloop
+  importée et retrouve sa sortie dans `<parent>/derivatives/medx-ulf/<séance>/<horodatage>/`.
 - **Clés en anglais**, comme `status.json` ; les textes d'aide gardent la langue de l'outil (celle de clap).
 - **Motifs de chemin.** Un motif est relatif à la base de la commande : la racine BIDS pour une entrée `pipeline: null`,
   sinon `<étude>/derivatives/<pipeline>/`. Marques : `{sub}`, `{ses}`, `{acq}`, `{run}` (entités BIDS) ; `{x}` où `x` est

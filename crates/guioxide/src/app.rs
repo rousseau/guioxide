@@ -119,6 +119,8 @@ pub struct Application {
     dialogue: Option<(Dialogue, Choix)>,
     /// Nouvelle séance à partir de piles NIfTI, et chaîne de calcul lancée.
     import: Import,
+    /// Fenêtre d'une séance Spinloop importée : lance `medx ulf`, ouvre sa sortie.
+    seance_spinloop: crate::spinloop::Seance,
     /// Calculs de la session choisie (barre d'étapes), chaîne lancée, journal.
     calculs: Calculs,
     /// Benchmark de gyroxide ouvert (onglet Benchmark de Simuler).
@@ -194,6 +196,7 @@ impl Application {
             message: None,
             dialogue: None,
             import: Import::default(),
+            seance_spinloop: crate::spinloop::Seance::default(),
             calculs: Calculs::default(),
             benchmark: EcranBenchmark::default(),
         };
@@ -325,12 +328,17 @@ impl Application {
         self.visualisation.rafraichir();
     }
 
-    /// Ouvre un dossier : sortie de `medx ulf` (profil ULF, lue tout de suite : fichiers légers), sinon jeu BIDS
+    /// Ouvre un dossier : sortie de `medx ulf` (profil ULF, lue tout de suite : fichiers légers), séance Spinloop
+    /// importée (fenêtre qui lance `medx ulf`), sinon jeu BIDS
     /// (indexé en arrière-plan, avec le profil demandé ou le fœtal).
     fn ouvrir(&mut self, ctx: &egui::Context, chemin: PathBuf, sortie: Sortie) {
         self.erreur = None;
         if guioxide_profil::est_sortie_ulf(&chemin) {
             self.ouvrir_ulf(&chemin);
+            return;
+        }
+        if guioxide_profil::est_seance_spinloop(&chemin) {
+            self.seance_spinloop.ouvrir(&chemin);
             return;
         }
         let profil = self.profil_demande.clone().unwrap_or_else(Profil::foetal);
@@ -1251,6 +1259,9 @@ impl eframe::App for Application {
             self.onglet_initial = Some(1);
             self.ouvrir(&ctx, racine, Sortie::Etude);
         }
+        if let Some(sortie) = self.seance_spinloop.afficher(&ctx) {
+            self.ouvrir_ulf(&sortie);
+        }
         self.calculs.actualiser(&ctx);
         if let Some((dossier, statut)) = self.calculs.essai_clos.take() {
             self.relire_essais();
@@ -1434,9 +1445,11 @@ fn seulement_des_piles(chemins: &[PathBuf]) -> bool {
             .all(|c| import::est_nifti(c) && guioxide_bids::deviner_role(c) == Role::Pile)
 }
 
-/// Vrai si `chemin` s'ouvre comme un jeu : dossier de `medx ulf`, ou dans un jeu BIDS.
+/// Vrai si `chemin` s'ouvre comme un jeu : dossier de `medx ulf`, séance Spinloop importée, ou dans un jeu BIDS.
 fn ouvrable(chemin: &std::path::Path) -> bool {
-    guioxide_profil::est_sortie_ulf(chemin) || (chemin.is_dir() && guioxide_bids::trouver_racine(chemin).is_ok())
+    guioxide_profil::est_sortie_ulf(chemin)
+        || guioxide_profil::est_seance_spinloop(chemin)
+        || (chemin.is_dir() && guioxide_bids::trouver_racine(chemin).is_ok())
 }
 
 /// Au dépôt d'un dossier : on l'ouvre s'il est un dossier de `medx ulf` ou la racine d'un jeu BIDS (ou d'un bucket),
@@ -1447,7 +1460,10 @@ fn a_ouvrir_au_depot(chemin: &std::path::Path, seance_choisie: bool) -> bool {
     }
     let racine = chemin.join("dataset_description.json").is_file() && !chemin.ends_with("derivatives")
         || chemin.join("sourcedata/dataset_description.json").is_file();
-    guioxide_profil::est_sortie_ulf(chemin) || racine || (!seance_choisie && ouvrable(chemin))
+    guioxide_profil::est_sortie_ulf(chemin)
+        || guioxide_profil::est_seance_spinloop(chemin)
+        || racine
+        || (!seance_choisie && ouvrable(chemin))
 }
 
 /// « Sessions », puis chaque étape du profil (état, numéro et nom, pastilles de ses calculs).

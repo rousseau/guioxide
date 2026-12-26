@@ -13,7 +13,7 @@ use std::path::Path;
 use guioxide_bids::Etape;
 use serde::Deserialize;
 
-pub use ulf::{Lu, Provenance, SortieUlf, VOLUMES_SR, est_sortie_ulf};
+pub use ulf::{Lu, Provenance, SortieUlf, VOLUMES_SR, acquisitions_spinloop, est_seance_spinloop, est_sortie_ulf};
 
 /// Profils intégrés au binaire, dans l'ordre où l'interface les propose.
 const INTEGRES: [&str; 2] = [

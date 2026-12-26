@@ -151,6 +151,8 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
 - Ce qu'on dépose décide de ce qui se passe :
   - des piles seules, rien d'ouvert : nouvelle séance (comme avant) ;
   - un dossier de `medx ulf`, une racine BIDS, ou un dossier d'un jeu BIDS sans séance choisie : il est ouvert ;
+  - un dossier de séance Spinloop importée (`manifest.json`, `acq-NN_<slug>/raw.h5`) : fenêtre « Séance Spinloop »,
+    qui lance `medx ulf` sur la séance telle quelle et ouvre la sortie dans le profil ULF quand elle est prête ;
   - tout le reste (fichiers de tout type, dossier d'essai) : ajouté à la séance choisie, ou, si rien
     n'est ouvert, un **jeu libre** en mémoire.
 - Un dossier est parcouru sur 4 niveaux ; un dossier de run de gyroxide compte pour un seul run.
@@ -194,13 +196,15 @@ Pour tester un algorithme, on ajoute des fichiers à la main, sans les copier ni
 - **Gauche** : maillages trouvés (blanche, piale, médiane, par hémisphère) avec visibilité et
   couleur ; superposition 2D : contours des maillages, ou segmentation source, ou rien.
 - **Centre** : trois coupes (contours = intersection maillage/plan) + grande vue 3D ;
-  caméras prédéfinies (latérale, médiale, dorsale) ; curseur 2D ↔ 3D lié (clic sur un sommet
+  barre de vues commune aux écrans 3D (Latérale G, Latérale D, Dorsale, Recadrer ; la vue
+  médiale d'un hémisphère est la latérale de l'autre côté) ; curseur 2D ↔ 3D lié (clic sur un sommet
   → curseur monde ; déplacement du curseur → marqueur sur la surface) ; double-clic ou R : recadrer ; piale en verre (la
-  blanche se voit au travers) ; plan de coupe sagittal, coronal ou axial, position réglable,
+  blanche se voit au travers) ; plan de coupe sagittal, coronal ou axial, qui passe par le curseur,
   côté gardé inversable (l'intérieur ouvert est assombri) ; entaille (le huitième entre le
   curseur et l'œil est retiré ; les trois faces ouvertes montrent le volume reconstruit avec le
   contraste des coupes, et suivent le curseur) ; légende du champ dans la vue ; capture d'écran.
-- **Droite** : coloration (courbure, profondeur sulcale, épaisseur, puits sulcaux et bassins, uni) + barre de couleur ;
+- **Droite** : coloration (courbure, profondeur sulcale, épaisseur, puits sulcaux et bassins, uni), la barre de
+  couleur étant la légende de la vue 3D ;
   relief tiré de `sulc`, quelle que soit la coloration : ombre des sillons et courbes de niveau
   (8 niveaux entre les 2e et 98e centiles ; `sulc` n'est pas en mm) ;
   contrôle du maillage (sommets, faces, caractéristique d'Euler, auto-intersections, aire,
