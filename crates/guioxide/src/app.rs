@@ -915,6 +915,7 @@ impl Application {
         }
         let occupe = self.visualisation.occupe() || self.chargement.is_some();
         let Some(capture) = &mut self.capture else { return };
+        capture.image_peinte();
         capture.suivre(ctx, occupe);
         let Some(resultat) = capture.resultat() else { return };
         let quitter = capture.quitter;
@@ -1217,6 +1218,21 @@ impl Application {
 }
 
 impl eframe::App for Application {
+    /// `--capture` : la fenêtre est peinte même masquée ou recouverte. Sans cela eframe n'appelle plus `ui` pour une
+    /// fenêtre qu'on ne voit pas, la capture n'est jamais demandée et le programme attend sans fin. Si malgré cela
+    /// rien n'est peint pendant [`crate::capture::SANS_IMAGE`] (le système ne redessine pas une fenêtre recouverte),
+    /// la fenêtre est amenée au premier plan, une seule fois.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let Some(capture) = self.capture.as_mut().filter(|c| c.quitter) else {
+            return;
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        if capture.sans_image_depuis_trop_longtemps() {
+            eprintln!("capture : fenêtre non redessinée, amenée au premier plan");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.suivre_chargement();

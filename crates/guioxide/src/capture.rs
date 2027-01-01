@@ -14,6 +14,9 @@ const STABLE: Duration = Duration::from_millis(1500);
 /// ou en veille, fenêtre masquée) et la boucle d'egui ne rend plus la main.
 const DELAI_MAX: Duration = Duration::from_secs(300);
 
+/// Durée sans image peinte après laquelle une capture `--capture` amène sa fenêtre au premier plan.
+pub const SANS_IMAGE: Duration = Duration::from_secs(3);
+
 /// Attente maximale du redimensionnement de la fenêtre à la taille de capture.
 const ATTENTE_TAILLE: Duration = Duration::from_secs(5);
 
@@ -63,6 +66,9 @@ pub struct Capture {
     redimension: Option<Instant>,
     stable_depuis: Option<Instant>,
     demandee: bool,
+    /// Dernière image peinte (ou création), et si la fenêtre a déjà été amenée au premier plan faute d'image.
+    derniere_image: Instant,
+    premier_plan_demande: bool,
     pub resultat: Arc<Mutex<Option<Result<PathBuf, String>>>>,
 }
 
@@ -76,6 +82,8 @@ impl Capture {
             redimension: None,
             stable_depuis: None,
             demandee: false,
+            derniere_image: Instant::now(),
+            premier_plan_demande: false,
             resultat: Default::default(),
         }
     }
@@ -108,6 +116,24 @@ impl Capture {
             ctx.request_repaint_after(Duration::from_millis(50));
             return false;
         }
+        true
+    }
+
+    /// À appeler à chaque image peinte.
+    pub fn image_peinte(&mut self) {
+        self.derniere_image = Instant::now();
+    }
+
+    /// Vrai une seule fois, quand aucune image n'a été peinte depuis [`SANS_IMAGE`] : la fenêtre ne se redessine pas.
+    pub fn sans_image_depuis_trop_longtemps(&mut self) -> bool {
+        self.sans_image_depuis(SANS_IMAGE)
+    }
+
+    fn sans_image_depuis(&mut self, delai: Duration) -> bool {
+        if self.premier_plan_demande || self.derniere_image.elapsed() < delai {
+            return false;
+        }
+        self.premier_plan_demande = true;
         true
     }
 
@@ -150,6 +176,17 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn premier_plan_demande_une_seule_fois() {
+        let mut c = Capture::new(PathBuf::from("c.png"), true, true);
+        assert!(
+            !c.sans_image_depuis(Duration::from_secs(3600)),
+            "une image vient d'être peinte"
+        );
+        assert!(c.sans_image_depuis(Duration::ZERO));
+        assert!(!c.sans_image_depuis(Duration::ZERO), "une seule fois");
+    }
 
     #[test]
     fn png_lisible() {
